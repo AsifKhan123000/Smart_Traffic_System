@@ -31,8 +31,8 @@ ZONE_WIDTH_M, ZONE_LENGTH_M = 25.0, 250.0
 # Per-video default zones (points are in the 640x360 processing frame).
 # points = [P1 top-left, P2 top-right, P3 bottom-right, P4 bottom-left]
 ZONE_PRESETS = {
-    "traffic-demo.mp4": {"points": ZONE_POLYGON.tolist(),
-                         "width_m": 25.0, "length_m": 250.0},
+    "traffic-demo.mp4": {"points": [[110, 185], [280, 185], [300, 340], [15, 340]],
+                         "width_m": 10.0, "length_m": 62.0},
     "BRT.mp4":          {"points": [[195, 150], [290, 148], [335, 322], [85, 322]],
                          "width_m": 5.0, "length_m": 8.0},
 }
