@@ -129,14 +129,13 @@ class Processor:
         self._warmup()
 
     def _warmup(self):
-        """Run a couple of dummy inferences so CUDA kernels compile and the
-        embedder initialises now, not on the user's first Start."""
+        """One predict() pass to compile CUDA kernels — much faster than track()
+        because it skips tracker initialisation. Tracker starts on the first real frame."""
         try:
             dummy = np.zeros((PROC_H, PROC_W, 3), np.uint8)
-            for _ in range(2):
-                self.model.track(dummy, persist=False, classes=TARGET, conf=0.5,
-                                 imgsz=DET_IMGSZ, tracker=TRACKER_CFG,
-                                 device=self.device, half=self.cuda, verbose=False)
+            self.model.predict(dummy, classes=TARGET, conf=0.5,
+                               imgsz=DET_IMGSZ, device=self.device,
+                               half=self.cuda, verbose=False)
         except Exception:
             pass
 
