@@ -34,10 +34,10 @@ ZONE_PRESETS = {
     "traffic-demo.mp4": {"points": ZONE_POLYGON.tolist(),
                          "width_m": 25.0, "length_m": 250.0},
     "BRT.mp4":          {"points": [[195, 150], [290, 148], [335, 322], [85, 322]],
-                         "width_m": 5.0, "length_m": 12.0},
+                         "width_m": 5.0, "length_m": 8.0},
 }
 DEFAULT_ZONE = {"points": [[195, 150], [290, 148], [335, 322], [85, 322]],
-                "width_m": 5.0, "length_m": 12.0}
+                "width_m": 5.0, "length_m": 8.0}
 
 WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 10, 3
 STALE_SECONDS, MAX_PLAUSIBLE_KMH = 2.0, 200.0
