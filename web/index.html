@@ -124,14 +124,19 @@
         <button data-pt="3" class="ptbtn text-xs py-1 rounded-md bg-white/5">P4</button>
       </div>
       <div class="space-y-1" id="zoneInputs"></div>
-      <div class="grid grid-cols-2 gap-2 pt-1">
+      <div class="text-[11px] text-slate-500 pt-1">Real size of the zone (metres). This sets the km/h scale — it does <b>not</b> resize the green box.</div>
+      <div class="grid grid-cols-2 gap-2">
         <div class="min-w-0"><label class="text-[11px] text-slate-400">Width (m)</label>
-          <input id="zoneW" type="number" class="w-full min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-sm"></div>
+          <input id="zoneW" type="number" min="0.5" step="0.5" class="w-full min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-sm"></div>
         <div class="min-w-0"><label class="text-[11px] text-slate-400">Length (m)</label>
-          <input id="zoneL" type="number" class="w-full min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-sm"></div>
+          <input id="zoneL" type="number" min="0.5" step="0.5" class="w-full min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-sm"></div>
       </div>
-      <button id="applyZone" class="btn w-full rounded-lg py-2 text-sm font-semibold text-white mt-1"
-        style="background:linear-gradient(135deg,#3b82f6,#06b6d4)">Apply Zone</button>
+      <div class="grid grid-cols-2 gap-2 mt-1">
+        <button id="applyZone" class="btn rounded-lg py-2 text-sm font-semibold text-white"
+          style="background:linear-gradient(135deg,#3b82f6,#06b6d4)">Apply Zone</button>
+        <button id="resetZone" class="btn rounded-lg py-2 text-sm font-medium"
+          style="background:rgba(255,255,255,.08)">↺ Reset</button>
+      </div>
     </div>
 
     <div class="glass rounded-2xl p-4 space-y-2">
@@ -330,10 +335,13 @@ setActivePt(0);
 function fillZone(z){ if(!z) return; z.points.forEach((p,i)=>{ $('px'+i).value=Math.round(p[0]); $('py'+i).value=Math.round(p[1]); });
   $('zoneW').value=z.width_m; $('zoneL').value=z.length_m; zoneReady=true; }
 async function applyZone(){
-  const pts=[0,1,2,3].map(i=>[+$('px'+i).value||0, +$('py'+i).value||0]);
-  await post('/api/zone',{points:pts, width_m:+$('zoneW').value||1, length_m:+$('zoneL').value||1});
+  const pts=[0,1,2,3].map(i=>[Math.round(+$('px'+i).value||0), Math.round(+$('py'+i).value||0)]);
+  const w=+$('zoneW').value, l=+$('zoneL').value;
+  if(!(w>0) || !(l>0)){ alert('Width and Length must be positive numbers of metres — they set the real size of the zone so speeds read in km/h.'); return; }
+  await post('/api/zone',{points:pts, width_m:w, length_m:l});
 }
 $('applyZone').onclick = applyZone;
+$('resetZone').onclick = async ()=>{ const r=await (await post('/api/zone_reset',{})).json(); if(r.ok) fillZone(r); };
 // Click on the video to place the currently-selected corner
 $('stream').style.cursor='crosshair';
 $('stream').onclick = (e)=>{

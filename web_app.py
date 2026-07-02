@@ -556,6 +556,18 @@ async def set_zone(req: Request):
             "width_m": proc.zone_w_m, "length_m": proc.zone_l_m}
 
 
+@app.post("/api/zone_reset")
+def zone_reset():
+    """Restore the current video's default zone (or the app default)."""
+    if proc is None:
+        return {"ok": False}
+    name = os.path.basename(getattr(proc, "current_video", "") or "")
+    preset = ZONE_PRESETS.get(name, DEFAULT_ZONE)
+    proc.set_zone(preset["points"], preset["width_m"], preset["length_m"])
+    return {"ok": True, "points": proc.zone_pts.tolist(),
+            "width_m": proc.zone_w_m, "length_m": proc.zone_l_m}
+
+
 @app.post("/api/settings")
 async def settings(req: Request):
     if proc is None:
