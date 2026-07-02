@@ -73,8 +73,6 @@ def _placeholder(text):
 class Processor:
     def __init__(self):
         from ultralytics import YOLO
-        from deep_sort_realtime.deepsort_tracker import DeepSort
-        self._DeepSort = DeepSort
         try:
             import torch
             self.cuda_available = torch.cuda.is_available()
@@ -88,14 +86,12 @@ class Processor:
         self.device = 0 if self.cuda else "cpu"
         self.gpu_name = self.gpu_name_full if self.cuda else "CPU"
 
-        self.model = YOLO(os.path.join(HERE, "yolov5nu.pt")); self.model.fuse()
+        # YOLO11n detector + Ultralytics' built-in BoT-SORT tracker (motion-based,
+        # ~6x faster than DeepSORT which ran an appearance CNN on every vehicle).
+        self.model = YOLO(os.path.join(HERE, "yolo11n.pt"))
         if self.cuda:
             self.model.to("cuda")
-        # Create the tracker ONCE — its embedder load is slow (~1.5s). Between
-        # videos we reset it with delete_all_tracks() instead of re-creating it,
-        # so pressing Start is near-instant.
-        self.tracker = DeepSort(max_age=60, n_init=2, max_iou_distance=0.8,
-                                max_cosine_distance=0.4, embedder_gpu=self.cuda)
+        self._new_sequence = True          # reinitialise the tracker on next frame
 
         # Detection zone + homography — dynamic, adjustable at runtime via /api/zone
         self.zone_pts = None
@@ -127,10 +123,9 @@ class Processor:
         try:
             dummy = np.zeros((PROC_H, PROC_W, 3), np.uint8)
             for _ in range(2):
-                self.model(dummy, classes=TARGET, conf=0.5, imgsz=DET_IMGSZ,
-                           device=self.device, half=self.cuda, verbose=False)
-            self.tracker.update_tracks([([10, 10, 40, 40], 0.9, "car")], frame=dummy)
-            self.tracker.delete_all_tracks()
+                self.model.track(dummy, persist=False, classes=TARGET, conf=0.5,
+                                 imgsz=DET_IMGSZ, tracker="botsort.yaml",
+                                 device=self.device, half=self.cuda, verbose=False)
         except Exception:
             pass
 
@@ -147,9 +142,7 @@ class Processor:
         self.device = 0 if want_cuda else "cpu"
         self.gpu_name = self.gpu_name_full if want_cuda else "CPU"
         self.model.to("cuda" if want_cuda else "cpu")
-        # tracker's embedder must move too -> recreate it
-        self.tracker = self._DeepSort(max_age=60, n_init=2, max_iou_distance=0.8,
-                                      max_cosine_distance=0.4, embedder_gpu=self.cuda)
+        self._new_sequence = True          # reinitialise the tracker after the switch
         self._warmup()
 
     def set_zone(self, points, width_m, length_m):
@@ -209,10 +202,7 @@ class Processor:
         fps = self.cap.get(cv2.CAP_PROP_FPS)
         self.video_fps = fps if fps > 0 else 30
         self.total_frames = self.cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
-        try:
-            self.tracker.delete_all_tracks()      # reset instead of re-creating
-        except Exception:
-            pass
+        self._new_sequence = True             # BoT-SORT: begin a fresh track sequence
         self._reset_state()
         self.running, self.paused = True, False
         self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -262,29 +252,24 @@ class Processor:
         # before detection would hide vehicles inside the zone from YOLO.
         self.frame_idx += 1
         if self.frame_idx % self.detect_every == 0:
-            res = self.model(frame, classes=TARGET, conf=self.conf, imgsz=DET_IMGSZ,
-                             device=self.device, half=self.cuda, verbose=False)
-            dets = []
-            for r in res:
-                for b in r.boxes:
-                    x1, y1, x2, y2 = map(int, b.xyxy[0])
-                    dets.append(([x1, y1, x2 - x1, y2 - y1], float(b.conf[0]),
-                                 CLASS_NAMES.get(int(b.cls[0]), "vehicle")))
-            tracks = self.tracker.update_tracks(dets, frame=frame)
+            results = self.model.track(
+                frame, persist=not self._new_sequence, classes=TARGET,
+                conf=self.conf, imgsz=DET_IMGSZ, tracker="botsort.yaml",
+                device=self.device, half=self.cuda, verbose=False)
+            self._new_sequence = False
 
             in_zone_n, ssum, sn = 0, 0.0, 0
             tcounts = defaultdict(int)
             self.draw_items = []
-            for tr in tracks:
-                if not tr.is_confirmed() or tr.time_since_update > 1:
-                    continue
-                tid = tr.track_id
-                l, t, r, b = map(int, tr.to_ltrb())
+            r0 = results[0]
+            boxes = r0.boxes if (r0.boxes is not None and r0.boxes.id is not None) else []
+            for box in boxes:
+                tid = int(box.id[0])
+                l, t, r, b = map(int, box.xyxy[0])
                 gx, gy = (l + r) // 2, b
                 self.last_seen[tid] = time.perf_counter()
                 inz = point_in_zone(gx, gy, self.zone_pts)
-                vtype = tr.get_det_class() if hasattr(tr, "get_det_class") else "vehicle"
-                vtype = vtype or "vehicle"
+                vtype = CLASS_NAMES.get(int(box.cls[0]), "vehicle")
                 speed = 0.0
                 if inz:
                     in_zone_n += 1; tcounts[vtype] += 1
