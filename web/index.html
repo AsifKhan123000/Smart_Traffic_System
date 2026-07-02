@@ -108,8 +108,8 @@
         </div>
         <div>
           <div class="flex justify-between text-xs mb-1"><span class="text-slate-400 tip" data-tip="Runs detection every 1st, 2nd, or 3rd frame. Higher = smoother, faster video (good for CPUs) with slightly less precise boxes. Speed readings stay accurate.">Performance ⓘ</span>
-            <span id="skipVal" class="font-semibold text-blue-300">2× ≈ double FPS</span></div>
-          <input type="range" id="skip" min="1" max="3" step="1" value="2" class="w-full">
+            <span id="skipVal" class="font-semibold text-blue-300">1× (best accuracy)</span></div>
+          <input type="range" id="skip" min="1" max="3" step="1" value="1" class="w-full">
         </div>
       </div>
     </div>
@@ -282,7 +282,7 @@ fetch('/api/videos').then(r=>r.json()).then(v=>{
 });
 
 // Sliders
-const skipLabels = {1:'1× accuracy',2:'2× ≈ double FPS',3:'3× fastest'};
+const skipLabels = {1:'1× (best accuracy)',2:'2× (faster, less stable)',3:'3× (fastest)'};
 $('limit').oninput = e=>{ $('limitVal').textContent = e.target.value+' km/h'; post('/api/settings',{speed_limit:+e.target.value}); };
 $('conf').oninput  = e=>{ $('confVal').textContent =ToF(e.target.value); post('/api/settings',{confidence:+e.target.value}); };
 $('skip').oninput  = e=>{ $('skipVal').textContent = skipLabels[e.target.value]; post('/api/settings',{detect_every:+e.target.value}); };
@@ -305,8 +305,8 @@ $('deviceSel').onchange = async (e)=>{
   const mode = e.target.value;
   deviceBusy = true;
   $('deviceHint').textContent = 'Switching device…';
-  // CPU is slower -> default to a higher frame-skip so it stays smooth
-  const skip = (mode === 'cpu') ? 3 : 2;
+  // CPU is slower -> a small frame-skip; GPU runs every frame for best tracking
+  const skip = (mode === 'cpu') ? 2 : 1;
   $('skip').value = skip; $('skipVal').textContent = skipLabels[skip];
   await post('/api/settings', {detect_every: skip});
   await post('/api/device', {mode});
@@ -373,8 +373,8 @@ async function poll(){
         : (s.cuda_available ? 'Forced to CPU' : 'No GPU detected — using CPU');
       // On a CPU-only machine, default to a higher frame-skip so it's smooth
       if(!deviceInit){ deviceInit = true;
-        if(!s.cuda_available){ $('skip').value=3; $('skipVal').textContent=skipLabels[3];
-          post('/api/settings',{detect_every:3}); } }
+        if(!s.cuda_available){ $('skip').value=2; $('skipVal').textContent=skipLabels[2];
+          post('/api/settings',{detect_every:2}); } }
     }
     const running = s.running && !s.paused;
     $('statusBadge').textContent = s.paused?'❚❚ PAUSED':(s.running?'● RUNNING':'● IDLE');

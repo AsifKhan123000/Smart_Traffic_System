@@ -39,7 +39,7 @@ ZONE_PRESETS = {
 DEFAULT_ZONE = {"points": [[195, 150], [290, 148], [335, 322], [85, 322]],
                 "width_m": 5.0, "length_m": 12.0}
 
-WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 6, 3
+WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 8, 3
 STALE_SECONDS, MAX_PLAUSIBLE_KMH = 2.0, 200.0
 PROC_W, PROC_H = 640, 360
 OUT_W, OUT_H = 960, 540
@@ -101,7 +101,7 @@ class Processor:
         # settings (live-tunable)
         self.speed_limit = 130.0
         self.conf = 0.25          # lower -> catches more small bikes / rickshaws
-        self.detect_every = 2          # smooth (~2x FPS) out of the box
+        self.detect_every = 1     # BoT-SORT needs consecutive frames for stable tracks          # smooth (~2x FPS) out of the box
 
         # runtime state
         self.cap = None
@@ -165,6 +165,7 @@ class Processor:
 
     def _reset_state(self):
         self.history = defaultdict(lambda: deque(maxlen=SPEED_WINDOW))
+        self.speed_ema = {}                    # per-track smoothed speed (km/h)
         self.last_seen = {}
         self.over_count = defaultdict(int)
         self.logged = set()
@@ -275,17 +276,24 @@ class Processor:
                     in_zone_n += 1; tcounts[vtype] += 1
                     mx, my = self.to_m(gx, gy)
                     h = self.history[tid]; h.append((mx, my, vtime))
-                    if len(h) >= 2:
+                    if len(h) >= 3:                    # wait for a few samples
                         x0, y0, t0 = h[0]; x1, y1, t1 = h[-1]
-                        d = t1 - t0
-                        if d > 0:
-                            speed = np.hypot(x1 - x0, y1 - y0) / d * 3.6
-                            if speed > MAX_PLAUSIBLE_KMH:
-                                speed = 0.0
+                        dt = t1 - t0
+                        if dt > 0:
+                            raw = np.hypot(x1 - x0, y1 - y0) / dt * 3.6
+                            prev = self.speed_ema.get(tid)
+                            ok = raw <= MAX_PLAUSIBLE_KMH
+                            if prev is not None and raw > prev * 2.5 + 25:
+                                ok = False            # reject sudden jitter spikes
+                            if ok:                    # smooth (EMA) to kill flicker
+                                self.speed_ema[tid] = (raw if prev is None
+                                                       else 0.35 * raw + 0.65 * prev)
+                    speed = self.speed_ema.get(tid, 0.0)
                     if speed > 0:
                         ssum += speed; sn += 1
                 else:
-                    self.history.pop(tid, None); self.over_count[tid] = 0
+                    self.history.pop(tid, None); self.speed_ema.pop(tid, None)
+                    self.over_count[tid] = 0
 
                 if not inz:
                     color = (130, 130, 130)
@@ -304,7 +312,7 @@ class Processor:
             for tid in [k for k, v in self.last_seen.items()
                         if time.perf_counter() - v > STALE_SECONDS]:
                 self.last_seen.pop(tid, None); self.history.pop(tid, None)
-                self.over_count.pop(tid, None)
+                self.over_count.pop(tid, None); self.speed_ema.pop(tid, None)
             self.throughput.append(int(in_zone_n))
             self.kpi = {"vehicles": int(in_zone_n),
                         "avg_speed": int(round(float(ssum) / sn)) if sn else 0,
@@ -428,7 +436,7 @@ def stats():
                 "kpi": {"vehicles": 0, "avg_speed": 0, "violations": 0},
                 "type_counts": {"car": 0, "truck": 0, "bus": 0, "motorcycle": 0},
                 "throughput": [], "progress": 0, "speed_limit": 130,
-                "confidence": 0.25, "detect_every": 2,
+                "confidence": 0.25, "detect_every": 1,
                 "zone": {"points": DEFAULT_ZONE["points"],
                          "width_m": DEFAULT_ZONE["width_m"],
                          "length_m": DEFAULT_ZONE["length_m"]}}
