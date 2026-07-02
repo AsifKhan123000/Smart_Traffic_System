@@ -43,8 +43,11 @@ WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 6, 3
 STALE_SECONDS, MAX_PLAUSIBLE_KMH = 2.0, 200.0
 PROC_W, PROC_H = 640, 360
 OUT_W, OUT_H = 960, 540
-CLASS_NAMES = {2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
-TARGET = [2, 3, 5, 7]
+# COCO classes. Note: COCO has no rickshaw/auto-rickshaw class, so rickshaws are
+# only caught when the model reads them as car / motorcycle / truck.
+CLASS_NAMES = {1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
+TARGET = [1, 2, 3, 5, 7]
+DET_IMGSZ = 800          # higher detection resolution -> better on small bikes
 
 
 def point_in_zone(cx, cy, poly):
@@ -101,7 +104,7 @@ class Processor:
 
         # settings (live-tunable)
         self.speed_limit = 130.0
-        self.conf = 0.35
+        self.conf = 0.25          # lower -> catches more small bikes / rickshaws
         self.detect_every = 2          # smooth (~2x FPS) out of the box
 
         # runtime state
@@ -124,8 +127,8 @@ class Processor:
         try:
             dummy = np.zeros((PROC_H, PROC_W, 3), np.uint8)
             for _ in range(2):
-                self.model(dummy, classes=TARGET, conf=0.5, device=self.device,
-                           half=self.cuda, verbose=False)
+                self.model(dummy, classes=TARGET, conf=0.5, imgsz=DET_IMGSZ,
+                           device=self.device, half=self.cuda, verbose=False)
             self.tracker.update_tracks([([10, 10, 40, 40], 0.9, "car")], frame=dummy)
             self.tracker.delete_all_tracks()
         except Exception:
@@ -264,7 +267,7 @@ class Processor:
 
         self.frame_idx += 1
         if self.frame_idx % self.detect_every == 0:
-            res = self.model(frame, classes=TARGET, conf=self.conf,
+            res = self.model(frame, classes=TARGET, conf=self.conf, imgsz=DET_IMGSZ,
                              device=self.device, half=self.cuda, verbose=False)
             dets = []
             for r in res:
@@ -437,7 +440,7 @@ def stats():
                 "kpi": {"vehicles": 0, "avg_speed": 0, "violations": 0},
                 "type_counts": {"car": 0, "truck": 0, "bus": 0, "motorcycle": 0},
                 "throughput": [], "progress": 0, "speed_limit": 130,
-                "confidence": 0.35, "detect_every": 2,
+                "confidence": 0.25, "detect_every": 2,
                 "zone": {"points": DEFAULT_ZONE["points"],
                          "width_m": DEFAULT_ZONE["width_m"],
                          "length_m": DEFAULT_ZONE["length_m"]}}
