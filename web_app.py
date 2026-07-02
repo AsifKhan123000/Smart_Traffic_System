@@ -39,7 +39,8 @@ ZONE_PRESETS = {
 DEFAULT_ZONE = {"points": [[195, 150], [290, 148], [335, 322], [85, 322]],
                 "width_m": 5.0, "length_m": 8.0}
 
-WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 10, 3
+WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 30, 3
+SPEED_MAX_AGE = 0.8      # only use the last 0.8s of positions for speed (recent motion)
 STALE_SECONDS, MAX_PLAUSIBLE_KMH = 2.0, 200.0
 PROC_W, PROC_H = 640, 360
 OUT_W, OUT_H = 960, 540
@@ -189,12 +190,12 @@ class Processor:
     def _window_speed(h):
         """Robust speed (km/h) via least-squares velocity over the position window.
         Averages out per-frame box jitter that the perspective transform amplifies."""
-        if len(h) < 5:
+        if len(h) < 4:
             return None
         ts = np.array([p[2] for p in h], dtype=np.float64)
         xs = np.array([p[0] for p in h], dtype=np.float64)
         ys = np.array([p[1] for p in h], dtype=np.float64)
-        if ts[-1] - ts[0] < 0.15:          # need enough time to average the noise
+        if ts[-1] - ts[0] < 0.30:          # need enough time span to avoid spikes
             return None
         tm = ts - ts.mean()
         denom = float((tm * tm).sum())
@@ -296,6 +297,8 @@ class Processor:
                     in_zone_n += 1; tcounts[vtype] += 1
                     mx, my = self.to_m(gx, gy)
                     h = self.history[tid]; h.append((mx, my, vtime))
+                    while len(h) > 2 and vtime - h[0][2] > SPEED_MAX_AGE:
+                        h.popleft()                    # keep only recent, contiguous motion
                     raw = self._window_speed(h)        # robust least-squares velocity
                     if raw is not None:
                         prev = self.speed_ema.get(tid)
@@ -309,7 +312,8 @@ class Processor:
                     if speed > 0:
                         ssum += speed; sn += 1
                 else:
-                    self.history.pop(tid, None); self.speed_ema.pop(tid, None)
+                    # Keep the history/speed on a brief dip out of the zone — the
+                    # stale-prune (2s) and max-age window clean up truly-gone vehicles.
                     self.over_count[tid] = 0
 
                 if not inz:
