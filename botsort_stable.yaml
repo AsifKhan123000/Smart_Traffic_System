@@ -1,0 +1,15 @@
+# BoT-SORT tuned for a FIXED traffic camera -> stable IDs, no speed flicker.
+# Based on Ultralytics' default botsort.yaml; only the noted fields are changed.
+tracker_type: botsort
+track_high_thresh: 0.25
+track_low_thresh: 0.1
+new_track_thresh: 0.25
+track_buffer: 60          # CHANGED 30->60: keep a lost track alive longer so a
+                          # brief detection gap re-uses its ID instead of a new one
+match_thresh: 0.85        # CHANGED 0.8->0.85: easier re-match -> same ID kept
+fuse_score: True
+gmc_method: none          # CHANGED: camera is static; motion-comp only adds noise
+proximity_thresh: 0.5
+appearance_thresh: 0.8
+with_reid: False
+model: auto

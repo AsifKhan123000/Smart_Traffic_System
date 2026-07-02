@@ -39,7 +39,7 @@ ZONE_PRESETS = {
 DEFAULT_ZONE = {"points": [[195, 150], [290, 148], [335, 322], [85, 322]],
                 "width_m": 5.0, "length_m": 12.0}
 
-WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 8, 3
+WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 10, 3
 STALE_SECONDS, MAX_PLAUSIBLE_KMH = 2.0, 200.0
 PROC_W, PROC_H = 640, 360
 OUT_W, OUT_H = 960, 540
@@ -48,6 +48,7 @@ OUT_W, OUT_H = 960, 540
 CLASS_NAMES = {1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
 TARGET = [1, 2, 3, 5, 7]
 DET_IMGSZ = 640          # detection resolution (640 = default, fast; higher is slower)
+TRACKER_CFG = os.path.join(HERE, "botsort_stable.yaml")   # stable-ID tracker tuning
 
 
 def point_in_zone(cx, cy, poly):
@@ -124,7 +125,7 @@ class Processor:
             dummy = np.zeros((PROC_H, PROC_W, 3), np.uint8)
             for _ in range(2):
                 self.model.track(dummy, persist=False, classes=TARGET, conf=0.5,
-                                 imgsz=DET_IMGSZ, tracker="botsort.yaml",
+                                 imgsz=DET_IMGSZ, tracker=TRACKER_CFG,
                                  device=self.device, half=self.cuda, verbose=False)
         except Exception:
             pass
@@ -183,6 +184,25 @@ class Processor:
     def to_m(self, px, py):
         p = cv2.perspectiveTransform(np.array([[[float(px), float(py)]]], np.float32), self.H)[0][0]
         return p[0] / WARP_SCALE, p[1] / WARP_SCALE
+
+    @staticmethod
+    def _window_speed(h):
+        """Robust speed (km/h) via least-squares velocity over the position window.
+        Averages out per-frame box jitter that the perspective transform amplifies."""
+        if len(h) < 5:
+            return None
+        ts = np.array([p[2] for p in h], dtype=np.float64)
+        xs = np.array([p[0] for p in h], dtype=np.float64)
+        ys = np.array([p[1] for p in h], dtype=np.float64)
+        if ts[-1] - ts[0] < 0.15:          # need enough time to average the noise
+            return None
+        tm = ts - ts.mean()
+        denom = float((tm * tm).sum())
+        if denom <= 1e-6:
+            return None
+        vx = float((tm * (xs - xs.mean())).sum()) / denom
+        vy = float((tm * (ys - ys.mean())).sum()) / denom
+        return float(np.hypot(vx, vy) * 3.6)
 
     # ── control ──────────────────────────────────────────────────────────────
     def start(self, video_path):
@@ -255,7 +275,7 @@ class Processor:
         if self.frame_idx % self.detect_every == 0:
             results = self.model.track(
                 frame, persist=not self._new_sequence, classes=TARGET,
-                conf=self.conf, imgsz=DET_IMGSZ, tracker="botsort.yaml",
+                conf=self.conf, imgsz=DET_IMGSZ, tracker=TRACKER_CFG,
                 device=self.device, half=self.cuda, verbose=False)
             self._new_sequence = False
 
@@ -276,18 +296,15 @@ class Processor:
                     in_zone_n += 1; tcounts[vtype] += 1
                     mx, my = self.to_m(gx, gy)
                     h = self.history[tid]; h.append((mx, my, vtime))
-                    if len(h) >= 3:                    # wait for a few samples
-                        x0, y0, t0 = h[0]; x1, y1, t1 = h[-1]
-                        dt = t1 - t0
-                        if dt > 0:
-                            raw = np.hypot(x1 - x0, y1 - y0) / dt * 3.6
-                            prev = self.speed_ema.get(tid)
-                            ok = raw <= MAX_PLAUSIBLE_KMH
-                            if prev is not None and raw > prev * 2.5 + 25:
-                                ok = False            # reject sudden jitter spikes
-                            if ok:                    # smooth (EMA) to kill flicker
-                                self.speed_ema[tid] = (raw if prev is None
-                                                       else 0.35 * raw + 0.65 * prev)
+                    raw = self._window_speed(h)        # robust least-squares velocity
+                    if raw is not None:
+                        prev = self.speed_ema.get(tid)
+                        ok = raw <= MAX_PLAUSIBLE_KMH
+                        if prev is not None and raw > prev * 1.8 + 25:
+                            ok = False                # reject residual spikes
+                        if ok:                        # smooth (EMA) to kill flicker
+                            self.speed_ema[tid] = (raw if prev is None
+                                                   else 0.3 * raw + 0.7 * prev)
                     speed = self.speed_ema.get(tid, 0.0)
                     if speed > 0:
                         ssum += speed; sn += 1
@@ -306,7 +323,7 @@ class Processor:
                         self.logged.add(tid)
                 else:
                     color = (90, 220, 90); self.over_count[tid] = 0
-                tag = f"{vtype} #{tid}" + (f"  {speed:.0f}km/h" if inz else "")
+                tag = f"{vtype} #{tid}" + (f"  {speed:.0f}km/h" if (inz and speed > 0) else "")
                 self.draw_items.append((l, t, r, b, color, tag))
 
             for tid in [k for k, v in self.last_seen.items()
