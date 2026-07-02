@@ -1,0 +1,32 @@
+# Smart Traffic AI System — verified on Python 3.12.
+#
+# STEP 1 — install everything except torch:
+#   python -m pip install -r requirements.txt
+#
+# STEP 2 — install torch/torchvision for your hardware (NOT pinned here so this
+# file never clobbers a GPU build):
+#
+#   NVIDIA GPU (recommended — e.g. GTX 1660 Ti, RTX, etc.):
+#     pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#
+#   CPU only:
+#     pip install torch torchvision
+#
+# This project was tested with torch 2.11.0+cu128 (GPU) and 2.12.0+cpu (CPU).
+
+ultralytics==8.4.69
+opencv-python==4.13.0.92
+deep-sort-realtime==1.3.2
+pillow==12.2.0
+numpy==2.4.6
+customtkinter==5.2.2
+fpdf2==2.8.7
+qrcode==8.2
+fastapi==0.139.0
+uvicorn==0.49.0
+python-multipart==0.0.32
+
+# customtkinter is only needed for the desktop app (smart_traffic_dashboard.py);
+# fastapi/uvicorn only for the web app (web_app.py). Both share the rest.
+# torch + torchvision: install separately per STEP 2 above.
+# tkinter is part of the Python standard library — no pip install needed.

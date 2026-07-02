@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Smart Traffic AI — Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  :root { --accent:#3b82f6; --accent2:#06b6d4; }
+  * { font-family:'Inter',system-ui,sans-serif; }
+  .mono { font-family:'JetBrains Mono',monospace; }
+  body { background:#080b12; color:#e6edf3; }
+  body::before { content:""; position:fixed; inset:0; z-index:-1;
+    background:
+      radial-gradient(900px 500px at 12% -8%, rgba(59,130,246,.16), transparent 60%),
+      radial-gradient(800px 500px at 100% 0%, rgba(6,182,212,.12), transparent 55%),
+      radial-gradient(700px 600px at 60% 120%, rgba(139,92,246,.10), transparent 60%); }
+  .glass { background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.08);
+    backdrop-filter:blur(12px); }
+  .glass:hover { border-color:rgba(255,255,255,.14); }
+  .card-grad { background:linear-gradient(135deg,rgba(255,255,255,.06),rgba(255,255,255,.02)); }
+  .btn { transition:all .18s ease; }
+  .btn:hover { transform:translateY(-1px); filter:brightness(1.1); }
+  .btn:active { transform:translateY(0) scale(.98); }
+  .fade-in { animation:fade .4s ease; }
+  @keyframes fade { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:none} }
+  .live-dot { animation:pulse 1.4s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+  input[type=range]{ -webkit-appearance:none; height:6px; border-radius:6px;
+    background:rgba(255,255,255,.12); outline:none; }
+  input[type=range]::-webkit-slider-thumb{ -webkit-appearance:none; width:18px;height:18px;
+    border-radius:50%; background:linear-gradient(135deg,var(--accent),var(--accent2));
+    cursor:pointer; box-shadow:0 0 10px rgba(59,130,246,.6); }
+  ::-webkit-scrollbar{ width:8px } ::-webkit-scrollbar-thumb{ background:rgba(255,255,255,.12); border-radius:8px }
+  .kpi-num { font-variant-numeric:tabular-nums; }
+  select option { background:#0d1117; }
+  .modal-bg { background:rgba(3,6,12,.72); backdrop-filter:blur(6px); }
+</style>
+</head>
+<body class="min-h-screen">
+
+<!-- ── Top bar ─────────────────────────────────────────────────────────── -->
+<header class="glass sticky top-0 z-30 flex items-center justify-between px-6 py-3 border-b border-white/10">
+  <div class="flex items-center gap-3">
+    <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xl"
+         style="background:linear-gradient(135deg,var(--accent),var(--accent2))">🚦</div>
+    <div>
+      <div class="text-lg font-bold tracking-tight bg-clip-text text-transparent"
+           style="background-image:linear-gradient(90deg,#fff,#93c5fd)">Smart Traffic AI</div>
+      <div class="text-[11px] text-slate-400 -mt-0.5">Surveillance & Enforcement Dashboard</div>
+    </div>
+  </div>
+  <div class="flex items-center gap-3 text-sm">
+    <span id="devChip" class="px-3 py-1.5 rounded-lg glass text-slate-300 font-medium">⚡ …</span>
+    <span id="clock" class="mono text-slate-300">--:--:--</span>
+    <span id="statusBadge" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-700/50 text-slate-300">● IDLE</span>
+  </div>
+</header>
+
+<div class="grid grid-cols-12 gap-4 p-4 max-w-[1600px] mx-auto">
+
+  <!-- ── Left controls ─────────────────────────────────────────────────── -->
+  <aside class="col-span-12 lg:col-span-3 xl:col-span-2 space-y-3">
+    <div class="glass rounded-2xl p-4 space-y-4">
+      <div>
+        <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Video source</label>
+        <select id="videoSel" class="w-full mt-1.5 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"></select>
+      </div>
+      <div>
+        <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Compute device</label>
+        <select id="deviceSel" class="w-full mt-1.5 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm">
+          <option value="auto">Auto (recommended)</option>
+          <option value="gpu">GPU</option>
+          <option value="cpu">CPU (works everywhere)</option>
+        </select>
+        <div id="deviceHint" class="text-[11px] text-slate-500 mt-1">Detecting hardware…</div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btnStart" class="btn col-span-2 rounded-lg py-2.5 font-semibold text-white"
+          style="background:linear-gradient(135deg,#16a34a,#22c55e)">▶ Start</button>
+        <button id="btnPause" class="btn rounded-lg py-2 font-medium text-amber-50"
+          style="background:linear-gradient(135deg,#d97706,#f59e0b)">⏸ Pause</button>
+        <button id="btnStop" class="btn rounded-lg py-2 font-medium text-white"
+          style="background:linear-gradient(135deg,#dc2626,#ef4444)">⏹ Stop</button>
+      </div>
+
+      <div class="space-y-3 pt-1">
+        <div>
+          <div class="flex justify-between text-xs mb-1"><span class="text-slate-400">Speed limit</span>
+            <span id="limitVal" class="font-semibold text-blue-300">130 km/h</span></div>
+          <input type="range" id="limit" min="20" max="160" step="5" value="130" class="w-full">
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1"><span class="text-slate-400">Confidence</span>
+            <span id="confVal" class="font-semibold text-blue-300">0.35</span></div>
+          <input type="range" id="conf" min="0.1" max="0.8" step="0.05" value="0.35" class="w-full">
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1"><span class="text-slate-400">Performance</span>
+            <span id="skipVal" class="font-semibold text-blue-300">2× ≈ double FPS</span></div>
+          <input type="range" id="skip" min="1" max="3" step="1" value="2" class="w-full">
+        </div>
+      </div>
+    </div>
+
+    <div class="glass rounded-2xl p-4 space-y-2">
+      <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Vehicle mix</div>
+      <canvas id="doughnut" height="150"></canvas>
+    </div>
+
+    <button id="btnSummary" class="btn w-full glass rounded-2xl py-3 font-semibold text-blue-200"
+      style="background:linear-gradient(135deg,rgba(59,130,246,.25),rgba(6,182,212,.15))">📊 Challan Summary</button>
+  </aside>
+
+  <!-- ── Center ────────────────────────────────────────────────────────── -->
+  <main class="col-span-12 lg:col-span-6 xl:col-span-7 space-y-4">
+    <!-- KPIs -->
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div class="glass card-grad rounded-2xl p-4 fade-in">
+        <div class="flex items-center gap-2 text-slate-400 text-xs"><span>🚗</span>VEHICLES</div>
+        <div id="kVeh" class="kpi-num text-3xl font-extrabold mt-1 text-blue-300">0</div>
+      </div>
+      <div class="glass card-grad rounded-2xl p-4 fade-in">
+        <div class="flex items-center gap-2 text-slate-400 text-xs"><span>⚡</span>AVG SPEED</div>
+        <div id="kSpeed" class="kpi-num text-3xl font-extrabold mt-1 text-emerald-300">–</div>
+      </div>
+      <div class="glass card-grad rounded-2xl p-4 fade-in">
+        <div class="flex items-center gap-2 text-slate-400 text-xs"><span>⚠️</span>VIOLATIONS</div>
+        <div id="kViol" class="kpi-num text-3xl font-extrabold mt-1 text-red-400">0</div>
+      </div>
+      <div class="glass card-grad rounded-2xl p-4 fade-in">
+        <div class="flex items-center gap-2 text-slate-400 text-xs"><span>📈</span>FPS</div>
+        <div id="kFps" class="kpi-num text-3xl font-extrabold mt-1 text-amber-300">0</div>
+      </div>
+    </div>
+
+    <!-- Video -->
+    <div class="glass rounded-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-4 py-2.5 border-b border-white/10">
+        <div class="flex items-center gap-2 text-sm text-slate-300">
+          <span id="liveDot" class="live-dot w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+          <span id="vidName" class="font-medium">No video loaded</span>
+        </div>
+        <div class="text-xs text-slate-500">Detection zone: 25 m × 250 m</div>
+      </div>
+      <div class="relative bg-black">
+        <img id="stream" src="/video_feed" class="w-full block" alt="video stream">
+        <div id="loadOverlay" class="absolute inset-0 flex flex-col items-center justify-center bg-black/70 backdrop-blur-sm">
+          <div class="w-10 h-10 border-3 border-blue-400/30 border-t-blue-400 rounded-full animate-spin mb-3"
+               style="border-width:3px"></div>
+          <div class="text-slate-300 text-sm font-medium">Initializing AI model…</div>
+          <div class="text-slate-500 text-xs mt-1">Loading YOLO + tracker onto the GPU (one-time)</div>
+        </div>
+      </div>
+      <div class="h-1.5 bg-white/5"><div id="progBar" class="h-full transition-all duration-300"
+        style="width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2))"></div></div>
+    </div>
+
+    <!-- Throughput chart -->
+    <div class="glass rounded-2xl p-4">
+      <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-2">Live throughput — vehicles in zone</div>
+      <canvas id="lineChart" height="70"></canvas>
+    </div>
+  </main>
+
+  <!-- ── Right: violation feed ─────────────────────────────────────────── -->
+  <aside class="col-span-12 lg:col-span-3 space-y-3">
+    <div class="glass rounded-2xl p-4 flex items-center justify-between">
+      <span class="font-semibold flex items-center gap-2">⚠️ Violation Feed</span>
+      <span id="feedCount" class="px-2.5 py-0.5 rounded-lg bg-red-500/20 text-red-300 text-sm font-bold">0</span>
+    </div>
+    <div id="feed" class="space-y-2 max-h-[70vh] overflow-y-auto pr-1">
+      <div class="text-slate-500 text-sm text-center py-8">No violations yet.</div>
+    </div>
+  </aside>
+</div>
+
+<!-- ── Challan modal ─────────────────────────────────────────────────────── -->
+<div id="challanModal" class="fixed inset-0 z-40 modal-bg hidden items-center justify-center p-4">
+  <div class="glass rounded-2xl w-full max-w-md p-5 fade-in">
+    <div class="flex items-center justify-between mb-3">
+      <h3 class="text-lg font-bold">🧾 Issue Challan</h3>
+      <button onclick="closeChallan()" class="text-slate-400 hover:text-white text-xl">✕</button>
+    </div>
+    <img id="mImg" class="w-full rounded-lg mb-3 border border-white/10" alt="">
+    <div class="grid grid-cols-2 gap-2 text-sm mb-3">
+      <div class="bg-white/5 rounded-lg p-2"><div class="text-slate-400 text-xs">Vehicle</div><div id="mType" class="font-semibold">–</div></div>
+      <div class="bg-white/5 rounded-lg p-2"><div class="text-slate-400 text-xs">Speed</div><div id="mSpeed" class="font-semibold text-red-300">–</div></div>
+      <div class="bg-white/5 rounded-lg p-2 col-span-2"><div class="text-slate-400 text-xs">Fine</div><div id="mFine" class="font-bold text-amber-300 text-lg">–</div></div>
+    </div>
+    <label class="text-xs text-slate-400">Number plate (read from photo)</label>
+    <input id="mPlate" placeholder="e.g. ABC-123" class="w-full mt-1 mb-3 bg-white/5 border border-white/10 rounded-lg px-3 py-2">
+    <div id="mMsg" class="text-sm mb-2 h-5"></div>
+    <div class="grid grid-cols-2 gap-2">
+      <button onclick="closeChallan()" class="btn rounded-lg py-2.5 bg-white/10 font-medium">Cancel</button>
+      <button onclick="generateChallan()" class="btn rounded-lg py-2.5 font-semibold text-white"
+        style="background:linear-gradient(135deg,#16a34a,#22c55e)">Generate PDF</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Summary modal ─────────────────────────────────────────────────────── -->
+<div id="summaryModal" class="fixed inset-0 z-40 modal-bg hidden items-center justify-center p-4">
+  <div class="glass rounded-2xl w-full max-w-2xl p-5 fade-in">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="text-lg font-bold">📊 Challan Summary</h3>
+      <button onclick="closeSummary()" class="text-slate-400 hover:text-white text-xl">✕</button>
+    </div>
+    <div class="grid grid-cols-2 gap-3 mb-4">
+      <div class="glass card-grad rounded-xl p-4 text-center">
+        <div id="sCount" class="text-3xl font-extrabold text-blue-300">0</div>
+        <div class="text-xs text-slate-400">TOTAL CHALLANS</div></div>
+      <div class="glass card-grad rounded-xl p-4 text-center">
+        <div id="sTotal" class="text-3xl font-extrabold text-emerald-300">–</div>
+        <div class="text-xs text-slate-400">TOTAL FINES</div></div>
+    </div>
+    <div id="sList" class="space-y-2 max-h-[50vh] overflow-y-auto"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let lineChart, doughnut, activeViol = null;
+
+// Charts
+lineChart = new Chart($('lineChart'), {
+  type:'line',
+  data:{ labels:[], datasets:[{ data:[], borderColor:'#06b6d4', borderWidth:2,
+    fill:true, tension:.4, pointRadius:0,
+    backgroundColor:(c)=>{ const g=c.chart.ctx.createLinearGradient(0,0,0,140);
+      g.addColorStop(0,'rgba(6,182,212,.35)'); g.addColorStop(1,'rgba(6,182,212,0)'); return g; } }] },
+  options:{ responsive:true, animation:false, plugins:{legend:{display:false}},
+    scales:{ x:{display:false}, y:{beginAtZero:true, grid:{color:'rgba(255,255,255,.05)'},
+      ticks:{color:'#64748b',precision:0}} } }
+});
+doughnut = new Chart($('doughnut'), {
+  type:'doughnut',
+  data:{ labels:['Car','Truck','Bus','Moto'],
+    datasets:[{ data:[0,0,0,0], borderWidth:0,
+      backgroundColor:['#3b82f6','#f59e0b','#8b5cf6','#ec4899'] }] },
+  options:{ cutout:'68%', plugins:{legend:{position:'bottom',
+    labels:{color:'#94a3b8',boxWidth:10,font:{size:11},padding:8}}} }
+});
+
+// Clock
+setInterval(()=>{ $('clock').textContent = new Date().toLocaleTimeString('en-GB'); }, 1000);
+
+// Load videos
+fetch('/api/videos').then(r=>r.json()).then(v=>{
+  $('videoSel').innerHTML = v.map(x=>`<option>${x}</option>`).join('') || '<option>traffic-demo.mp4</option>';
+});
+
+// Sliders
+const skipLabels = {1:'1× accuracy',2:'2× ≈ double FPS',3:'3× fastest'};
+$('limit').oninput = e=>{ $('limitVal').textContent = e.target.value+' km/h'; post('/api/settings',{speed_limit:+e.target.value}); };
+$('conf').oninput  = e=>{ $('confVal').textContent =ToF(e.target.value); post('/api/settings',{confidence:+e.target.value}); };
+$('skip').oninput  = e=>{ $('skipVal').textContent = skipLabels[e.target.value]; post('/api/settings',{detect_every:+e.target.value}); };
+const ToF = v => (+v).toFixed(2);
+
+// Controls
+$('btnStart').onclick = ()=> post('/api/start',{ video:$('videoSel').value,
+  speed_limit:+$('limit').value, confidence:+$('conf').value, detect_every:+$('skip').value })
+  .then(()=>{ $('vidName').textContent=$('videoSel').value; });
+
+// Live video is the MJPEG stream (/video_feed) — smooth, browser-driven.
+$('btnPause').onclick = ()=> post('/api/pause',{});
+$('btnStop').onclick  = ()=> post('/api/stop',{});
+$('btnSummary').onclick = openSummary;
+
+// Compute device switch (GPU <-> CPU). Auto-picks a smooth frame-skip per device.
+let deviceBusy = false, deviceInit = false;
+$('deviceSel').onchange = async (e)=>{
+  const mode = e.target.value;
+  deviceBusy = true;
+  $('deviceHint').textContent = 'Switching device…';
+  // CPU is slower -> default to a higher frame-skip so it stays smooth
+  const skip = (mode === 'cpu') ? 3 : 2;
+  $('skip').value = skip; $('skipVal').textContent = skipLabels[skip];
+  await post('/api/settings', {detect_every: skip});
+  await post('/api/device', {mode});
+  deviceBusy = false;
+};
+
+function post(url,body){ return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }
+
+// Poll stats
+async function poll(){
+  try{
+    const s = await (await fetch('/api/stats')).json();
+    const ready = s.model_ready !== false;
+    $('loadOverlay').style.display = ready ? 'none' : 'flex';
+    $('btnStart').disabled = !ready;
+    $('btnStart').style.opacity = ready ? '1' : '.5';
+    $('btnStart').textContent = ready ? '▶ Start' : '⏳ Loading model…';
+    $('kVeh').textContent = s.kpi.vehicles;
+    $('kSpeed').textContent = s.kpi.avg_speed ? s.kpi.avg_speed+' km/h' : '–';
+    $('kViol').textContent = s.kpi.violations;
+    $('kFps').textContent = s.fps;
+    $('devChip').textContent = (s.cuda?'⚡ GPU: ':'💻 ') + s.device.replace('NVIDIA GeForce ','');
+    $('devChip').className = 'px-3 py-1.5 rounded-lg glass font-medium '+(s.cuda?'text-emerald-300':'text-slate-300');
+    // Device selector sync
+    if(s.model_ready !== false && !deviceBusy){
+      const gpuOpt = $('deviceSel').querySelector('option[value="gpu"]');
+      gpuOpt.disabled = !s.cuda_available;
+      gpuOpt.textContent = s.cuda_available ? 'GPU' : 'GPU (none detected)';
+      if($('deviceSel').value !== s.device_mode) $('deviceSel').value = s.device_mode;
+      $('deviceHint').textContent = s.cuda
+        ? 'Running on '+s.device.replace('NVIDIA GeForce ','')
+        : (s.cuda_available ? 'Forced to CPU' : 'No GPU detected — using CPU');
+      // On a CPU-only machine, default to a higher frame-skip so it's smooth
+      if(!deviceInit){ deviceInit = true;
+        if(!s.cuda_available){ $('skip').value=3; $('skipVal').textContent=skipLabels[3];
+          post('/api/settings',{detect_every:3}); } }
+    }
+    const running = s.running && !s.paused;
+    $('statusBadge').textContent = s.paused?'❚❚ PAUSED':(s.running?'● RUNNING':'● IDLE');
+    $('statusBadge').className = 'px-3 py-1.5 rounded-lg text-xs font-semibold '+
+      (s.paused?'bg-amber-500/20 text-amber-300':s.running?'bg-emerald-500/20 text-emerald-300':'bg-slate-700/50 text-slate-300');
+    $('liveDot').style.background = s.running?(s.paused?'#f59e0b':'#22c55e'):'#64748b';
+    $('progBar').style.width = (s.progress*100)+'%';
+    // line chart
+    lineChart.data.labels = s.throughput.map((_,i)=>i);
+    lineChart.data.datasets[0].data = s.throughput; lineChart.update('none');
+    // doughnut
+    const t = s.type_counts; doughnut.data.datasets[0].data = [t.car,t.truck,t.bus,t.motorcycle]; doughnut.update('none');
+  }catch(e){}
+}
+setInterval(poll, 500); poll();
+
+// Poll violations — only re-render when the list actually changes (no flicker)
+let lastFeedSig = null;
+async function pollViol(){
+  try{
+    const v = await (await fetch('/api/violations')).json();
+    $('feedCount').textContent = v.length;
+    const sig = v.map(x=>x.id+':'+(x.issued?1:0)).join(',');
+    if(sig===lastFeedSig) return;          // nothing changed -> leave the DOM alone
+    lastFeedSig = sig;
+    if(!v.length){ $('feed').innerHTML='<div class="text-slate-500 text-sm text-center py-8">No violations yet.</div>'; return; }
+    $('feed').innerHTML = v.map(x=>`
+      <div class="glass rounded-xl p-2.5 flex gap-3 items-center">
+        <img src="/api/violation_img/${x.id}" class="w-20 h-14 object-cover rounded-lg border border-white/10" loading="lazy">
+        <div class="flex-1 min-w-0">
+          <div class="text-red-300 font-bold text-lg leading-tight">${x.speed} km/h</div>
+          <div class="text-slate-400 text-xs">${x.vehicle_type} · ID ${x.id}</div>
+          <div class="text-amber-300 text-xs">Fine: PKR ${(+x.fine).toLocaleString()}</div>
+        </div>
+        ${ x.issued
+          ? `<span class="text-emerald-400 text-xs font-semibold px-2">✓ Issued</span>`
+          : `<button onclick='openChallan(${JSON.stringify(x)})' class="btn text-xs px-3 py-2 rounded-lg font-semibold text-white shrink-0" style="background:linear-gradient(135deg,#3b82f6,#06b6d4)">Challan</button>` }
+      </div>`).join('');
+  }catch(e){}
+}
+setInterval(pollViol, 1000); pollViol();
+
+// Challan modal
+function openChallan(x){ activeViol=x;
+  $('mImg').src='/api/violation_img/'+x.id; $('mType').textContent=x.vehicle_type;
+  $('mSpeed').textContent=x.speed+' km/h'; $('mFine').textContent='PKR '+(+x.fine).toLocaleString();
+  $('mPlate').value=''; $('mMsg').textContent='';
+  $('challanModal').classList.remove('hidden'); $('challanModal').classList.add('flex'); }
+function closeChallan(){ $('challanModal').classList.add('hidden'); $('challanModal').classList.remove('flex'); }
+async function generateChallan(){
+  const plate=$('mPlate').value.trim();
+  if(!plate){ $('mMsg').innerHTML='<span class="text-red-400">Enter the number plate first.</span>'; return; }
+  const r = await (await post('/api/challan',{violation_id:activeViol.id,plate})).json();
+  if(r.challan_id){ $('mMsg').innerHTML='<span class="text-emerald-400">Challan '+r.challan_id+' issued.</span>';
+    setTimeout(()=>{closeChallan();pollViol();},900); }
+  else $('mMsg').innerHTML='<span class="text-red-400">Failed to issue.</span>';
+}
+
+// Summary modal
+async function openSummary(){
+  const d = await (await fetch('/api/challans')).json();
+  $('sCount').textContent=d.count; $('sTotal').textContent=d.currency+' '+d.total_fine.toLocaleString();
+  $('sList').innerHTML = d.items.length ? d.items.map(x=>`
+    <div class="glass rounded-lg p-3 flex items-center justify-between text-sm">
+      <div><div class="mono text-xs text-slate-400">${x.challan_id}</div>
+        <div class="font-medium">${x.plate} · ${x.vehicle}</div></div>
+      <div class="text-right"><div class="text-slate-400 text-xs">${x.speed} km/h</div>
+        <div class="text-red-300 font-bold">${d.currency} ${(+x.fine).toLocaleString()}</div></div>
+    </div>`).join('') : '<div class="text-slate-500 text-center py-6">No challans issued yet.</div>';
+  $('summaryModal').classList.remove('hidden'); $('summaryModal').classList.add('flex');
+}
+function closeSummary(){ $('summaryModal').classList.add('hidden'); $('summaryModal').classList.remove('flex'); }
+</script>
+</body>
+</html>
