@@ -461,7 +461,8 @@ def _startup():
 @app.get("/", response_class=HTMLResponse)
 def index():
     with open(os.path.join(HERE, "web", "index.html"), encoding="utf-8") as f:
-        return f.read()
+        return HTMLResponse(content=f.read(),
+                            headers={"Cache-Control": "no-store"})
 
 
 @app.get("/video_feed")
