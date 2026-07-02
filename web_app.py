@@ -42,7 +42,7 @@ DEFAULT_ZONE = {"points": [[195, 150], [290, 148], [335, 322], [85, 322]],
 WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 30, 5
 SPEED_MAX_AGE = 1.0      # use the last 1.0s of positions for speed (recent motion)
 SPEED_MIN_SPAN = 0.5     # wait for 0.5s of data before the first reading (no startup spike)
-STALE_SECONDS, MAX_PLAUSIBLE_KMH = 2.0, 200.0
+STALE_SECONDS, MAX_PLAUSIBLE_KMH = 2.0, 170.0
 PROC_W, PROC_H = 640, 360
 OUT_W, OUT_H = 960, 540
 # COCO classes. Note: COCO has no rickshaw/auto-rickshaw class, so rickshaws are
@@ -304,11 +304,11 @@ class Processor:
                     if raw is not None:
                         prev = self.speed_ema.get(tid)
                         ok = raw <= MAX_PLAUSIBLE_KMH
-                        if prev is not None and raw > prev * 1.8 + 25:
-                            ok = False                # reject residual spikes
-                        if ok:                        # smooth (EMA) to kill flicker
+                        if prev is not None and raw > prev * 1.4 + 12:
+                            ok = False                # reject sudden upward spikes
+                        if ok:                        # heavy EMA to kill flicker
                             self.speed_ema[tid] = (raw if prev is None
-                                                   else 0.3 * raw + 0.7 * prev)
+                                                   else 0.22 * raw + 0.78 * prev)
                     speed = self.speed_ema.get(tid, 0.0)
                     if speed > 0:
                         ssum += speed; sn += 1
