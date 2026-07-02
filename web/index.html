@@ -47,6 +47,15 @@
     letter-spacing:normal; pointer-events:none; }
   .tip-up:hover::after { top:auto; bottom:135%; }
   .modal-bg { background:rgba(3,6,12,.72); backdrop-filter:blur(6px); }
+  /* Draggable zone-corner handles */
+  .zh { position:absolute; width:22px; height:22px; border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    font-size:8px; font-weight:700; color:#fff; pointer-events:all;
+    cursor:grab; user-select:none; transform:translate(-50%,-50%);
+    background:rgba(0,170,60,0.85); border:2px solid rgba(255,255,255,.75);
+    box-shadow:0 2px 8px rgba(0,0,0,.55); z-index:3; transition:background .1s; }
+  .zh.zh-active   { background:rgba(59,130,246,.9); }
+  .zh.zh-dragging { background:rgba(250,190,0,.9); cursor:grabbing; }
 </style>
 </head>
 <body class="min-h-screen">
@@ -216,8 +225,16 @@
       </div>
       <div class="relative bg-black">
         <img id="stream" src="/video_feed" class="w-full block" alt="video stream">
-        <!-- Draggable zone-corner handles drawn on top of the MJPEG stream -->
-        <canvas id="zoneCanvas" class="absolute inset-0 w-full h-full" style="z-index:2;cursor:crosshair"></canvas>
+        <!-- Zone overlay: SVG polygon + 4 draggable corner handles -->
+        <div id="zoneOverlay" style="position:absolute;inset:0;z-index:2;pointer-events:none">
+          <svg id="zoneSvg" style="position:absolute;inset:0;width:100%;height:100%" viewBox="0 0 640 360" preserveAspectRatio="none">
+            <polygon id="zonePoly" fill="rgba(0,180,60,.06)" stroke="rgba(0,220,90,.55)" stroke-width="2" points=""/>
+          </svg>
+          <div class="zh" id="zh0">P1</div>
+          <div class="zh" id="zh1">P2</div>
+          <div class="zh" id="zh2">P3</div>
+          <div class="zh" id="zh3">P4</div>
+        </div>
         <div id="loadOverlay" class="absolute inset-0 flex flex-col items-center justify-center bg-black/70 backdrop-blur-sm" style="z-index:3;display:none">
           <div class="w-10 h-10 border-3 border-blue-400/30 border-t-blue-400 rounded-full animate-spin mb-3"
                style="border-width:3px"></div>
@@ -356,22 +373,36 @@ $('deviceSel').onchange = async (e)=>{
 };
 
 // ── Zone calibration (adjust the 4 corners of the green speed zone) ─────────
-let activePt = 0, zoneReady = false;
+let activePt = 0, zoneReady = false, dragCorner = null;
 $('zoneInputs').innerHTML = [0,1,2,3].map(i=>`
   <div class="flex items-center gap-1">
     <span class="text-[11px] text-slate-400 w-4 shrink-0">P${i+1}</span>
     <input id="px${i}" type="number" class="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs" placeholder="x">
     <input id="py${i}" type="number" class="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs" placeholder="y">
   </div>`).join('');
+
+function updateHandles(){
+  const pts=[0,1,2,3].map(i=>[+($('px'+i)||{value:'0'}).value||0, +($('py'+i)||{value:'0'}).value||0]);
+  for(let i=0;i<4;i++){
+    const h=$('zh'+i); if(!h) return;
+    h.style.left=(pts[i][0]/640*100).toFixed(2)+'%';
+    h.style.top =(pts[i][1]/360*100).toFixed(2)+'%';
+    h.classList.toggle('zh-active',   activePt===i && dragCorner===null);
+    h.classList.toggle('zh-dragging', dragCorner===i);
+  }
+  const poly=$('zonePoly');
+  if(poly) poly.setAttribute('points', pts.map(p=>p[0]+','+p[1]).join(' '));
+}
+
 function setActivePt(i){ activePt=i;
   document.querySelectorAll('.ptbtn').forEach(b=>{ const on=+b.dataset.pt===i;
     b.style.background = on?'linear-gradient(135deg,#3b82f6,#06b6d4)':'rgba(255,255,255,.05)';
     b.style.color = on?'#fff':'#cbd5e1'; });
-  drawHandles(); }
+  updateHandles(); }
 document.querySelectorAll('.ptbtn').forEach(b=> b.onclick=()=> setActivePt(+b.dataset.pt));
 setActivePt(0);
 function fillZone(z){ if(!z) return; z.points.forEach((p,i)=>{ $('px'+i).value=Math.round(p[0]); $('py'+i).value=Math.round(p[1]); });
-  $('zoneW').value=z.width_m; $('zoneL').value=z.length_m; zoneReady=true; drawHandles(); }
+  $('zoneW').value=z.width_m; $('zoneL').value=z.length_m; zoneReady=true; updateHandles(); }
 async function applyZone(){
   const pts=[0,1,2,3].map(i=>[Math.round(+$('px'+i).value||0), Math.round(+$('py'+i).value||0)]);
   const w=+$('zoneW').value, l=+$('zoneL').value;
@@ -380,101 +411,32 @@ async function applyZone(){
 }
 $('applyZone').onclick = applyZone;
 $('resetZone').onclick = async ()=>{ const r=await (await post('/api/zone_reset',{})).json(); if(r.ok) fillZone(r); };
-// ── Draggable zone-corner handles on canvas overlay ──────────────────────────
-const zCanvas = $('zoneCanvas');
-const zCtx = zCanvas ? zCanvas.getContext('2d') : null;
-let dragIdx = null, dragMoved = false;
-const HIT_R = 14; // px — grab radius in display pixels
 
-function drawHandles(){
-  if(!zCanvas || !zCtx) return;
-  const W = zCanvas.clientWidth, H = zCanvas.clientHeight;
-  if(!W || !H) return;
-  zCanvas.width = W; zCanvas.height = H;
-  zCtx.clearRect(0, 0, W, H);
-  const pts = [0,1,2,3].map(i=>[+$('px'+i).value||0, +$('py'+i).value||0]);
-  // Draw polygon outline
-  zCtx.beginPath();
-  pts.forEach((p,i)=>{
-    const cx=p[0]/640*W, cy=p[1]/360*H;
-    i===0 ? zCtx.moveTo(cx,cy) : zCtx.lineTo(cx,cy);
-  });
-  zCtx.closePath();
-  zCtx.strokeStyle='rgba(0,220,90,0.55)'; zCtx.lineWidth=1.5; zCtx.stroke();
-  // Draw handles
-  pts.forEach((p,i)=>{
-    const cx=p[0]/640*W, cy=p[1]/360*H;
-    const isDrag=dragIdx===i, isActive=activePt===i;
-    // outer ring
-    zCtx.beginPath(); zCtx.arc(cx,cy,13,0,Math.PI*2);
-    zCtx.strokeStyle=isDrag?'rgba(255,220,0,.95)':isActive?'rgba(59,130,246,.95)':'rgba(0,220,90,.7)';
-    zCtx.lineWidth=2.5; zCtx.stroke();
-    // fill
-    zCtx.beginPath(); zCtx.arc(cx,cy,9,0,Math.PI*2);
-    zCtx.fillStyle=isDrag?'rgba(255,220,0,.85)':isActive?'rgba(59,130,246,.82)':'rgba(0,140,50,.65)';
-    zCtx.fill();
-    // label
-    zCtx.fillStyle='#fff'; zCtx.font='bold 9px Inter,sans-serif';
-    zCtx.textAlign='center'; zCtx.textBaseline='middle';
-    zCtx.fillText('P'+(i+1), cx, cy);
+// ── Draggable zone-corner handles (div-based) ─────────────────────────────────
+for(let i=0;i<4;i++){
+  $('zh'+i).addEventListener('mousedown', e=>{
+    dragCorner=i; setActivePt(i); e.preventDefault();
   });
 }
-
-function nearestCorner(clientX, clientY){
-  if(!zCanvas) return -1;
-  const r=zCanvas.getBoundingClientRect();
-  const mx=clientX-r.left, my=clientY-r.top;
-  for(let i=0;i<4;i++){
-    const cx=+$('px'+i).value/640*r.width, cy=+$('py'+i).value/360*r.height;
-    if(Math.hypot(mx-cx, my-cy)<=HIT_R) return i;
-  }
-  return -1;
-}
-
-$('stream').addEventListener('load', drawHandles);
-
-if(zCanvas){
-  zCanvas.addEventListener('mousedown', e=>{
-    const idx=nearestCorner(e.clientX, e.clientY);
-    if(idx>=0){ dragIdx=idx; dragMoved=false; setActivePt(idx); e.preventDefault(); }
-  });
-
-  document.addEventListener('mousemove', e=>{
-    if(dragIdx===null){
-      if(e.target===zCanvas) zCanvas.style.cursor=nearestCorner(e.clientX,e.clientY)>=0?'grab':'crosshair';
-      return;
-    }
-    dragMoved=true; zCanvas.style.cursor='grabbing';
-    const r=zCanvas.getBoundingClientRect();
-    const mx=Math.max(0,Math.min(r.width, e.clientX-r.left));
-    const my=Math.max(0,Math.min(r.height, e.clientY-r.top));
-    $('px'+dragIdx).value=Math.round(mx/r.width*640);
-    $('py'+dragIdx).value=Math.round(my/r.height*360);
-    drawHandles();
-  });
-
-  document.addEventListener('mouseup', e=>{
-    if(dragIdx===null) return;
-    const wasMoved=dragMoved; dragIdx=null; dragMoved=false;
-    zCanvas.style.cursor='crosshair';
-    if(wasMoved) applyZone();
-    drawHandles();
-  });
-
-  // Click on empty area → place active corner (no drag happened)
-  zCanvas.addEventListener('click', e=>{
-    if(dragMoved) return;
-    const idx=nearestCorner(e.clientX, e.clientY);
-    if(idx>=0){ setActivePt(idx); return; }
-    const r=zCanvas.getBoundingClientRect();
-    $('px'+activePt).value=Math.round((e.clientX-r.left)/r.width*640);
-    $('py'+activePt).value=Math.round((e.clientY-r.top)/r.height*360);
-    applyZone(); setActivePt((activePt+1)%4);
-    drawHandles();
-  });
-
-  window.addEventListener('resize', drawHandles);
-}
+document.addEventListener('mousemove', e=>{
+  if(dragCorner===null) return;
+  const r=$('stream').getBoundingClientRect();
+  $('px'+dragCorner).value=Math.round(Math.max(0,Math.min(640,(e.clientX-r.left)/r.width*640)));
+  $('py'+dragCorner).value=Math.round(Math.max(0,Math.min(360,(e.clientY-r.top)/r.height*360)));
+  updateHandles();
+});
+document.addEventListener('mouseup', ()=>{
+  if(dragCorner===null) return;
+  applyZone(); dragCorner=null; updateHandles();
+});
+// Click on video to place active corner
+$('stream').addEventListener('click', e=>{
+  const r=$('stream').getBoundingClientRect();
+  $('px'+activePt).value=Math.round((e.clientX-r.left)/r.width*640);
+  $('py'+activePt).value=Math.round((e.clientY-r.top)/r.height*360);
+  applyZone(); setActivePt((activePt+1)%4); updateHandles();
+});
+window.addEventListener('resize', updateHandles);
 
 function post(url,body){ return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }
 
@@ -507,7 +469,7 @@ async function poll(){
     const s = await (await fetch('/api/stats')).json();
     if(!zoneReady) fillZone(s.zone);
     if(s.zone) $('zoneDims').textContent = `Detection zone: ${s.zone.width_m} m × ${s.zone.length_m} m`;
-    drawHandles(); // keep corner handles visible every poll tick
+    updateHandles();
     const modelReady = s.model_ready === true;
     // Hide the overlay as soon as the server responds — Start button handles model loading state
     $('loadOverlay').style.display = 'none';
