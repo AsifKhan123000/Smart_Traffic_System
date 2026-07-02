@@ -39,8 +39,9 @@ ZONE_PRESETS = {
 DEFAULT_ZONE = {"points": [[195, 150], [290, 148], [335, 322], [85, 322]],
                 "width_m": 5.0, "length_m": 8.0}
 
-WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 30, 3
-SPEED_MAX_AGE = 0.8      # only use the last 0.8s of positions for speed (recent motion)
+WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 30, 5
+SPEED_MAX_AGE = 1.0      # use the last 1.0s of positions for speed (recent motion)
+SPEED_MIN_SPAN = 0.5     # wait for 0.5s of data before the first reading (no startup spike)
 STALE_SECONDS, MAX_PLAUSIBLE_KMH = 2.0, 200.0
 PROC_W, PROC_H = 640, 360
 OUT_W, OUT_H = 960, 540
@@ -190,12 +191,12 @@ class Processor:
     def _window_speed(h):
         """Robust speed (km/h) via least-squares velocity over the position window.
         Averages out per-frame box jitter that the perspective transform amplifies."""
-        if len(h) < 4:
+        if len(h) < 6:
             return None
         ts = np.array([p[2] for p in h], dtype=np.float64)
         xs = np.array([p[0] for p in h], dtype=np.float64)
         ys = np.array([p[1] for p in h], dtype=np.float64)
-        if ts[-1] - ts[0] < 0.30:          # need enough time span to avoid spikes
+        if ts[-1] - ts[0] < SPEED_MIN_SPAN:   # enough time span -> robust first reading
             return None
         tm = ts - ts.mean()
         denom = float((tm * tm).sum())
