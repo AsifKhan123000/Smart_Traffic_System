@@ -220,8 +220,8 @@
         <div id="loadOverlay" class="absolute inset-0 flex flex-col items-center justify-center bg-black/70 backdrop-blur-sm" style="z-index:3">
           <div class="w-10 h-10 border-3 border-blue-400/30 border-t-blue-400 rounded-full animate-spin mb-3"
                style="border-width:3px"></div>
-          <div class="text-slate-300 text-sm font-medium">Initializing AI model…</div>
-          <div class="text-slate-500 text-xs mt-1">Loading YOLO + tracker onto the GPU (one-time)</div>
+          <div id="loadTitle" class="text-slate-300 text-sm font-medium">Initializing AI model…</div>
+          <div id="loadSub" class="text-slate-500 text-xs mt-1 text-center px-4">Loading YOLO + tracker onto the GPU (one-time)</div>
         </div>
       </div>
       <div class="h-1.5 bg-white/5"><div id="progBar" class="h-full transition-all duration-300"
@@ -502,6 +502,12 @@ async function poll(){
     if(s.zone) $('zoneDims').textContent = `Detection zone: ${s.zone.width_m} m × ${s.zone.length_m} m`;
     const ready = s.model_ready !== false;
     $('loadOverlay').style.display = ready ? 'none' : 'flex';
+    if(!ready && s.model_status){
+      const isErr = s.model_status.startsWith('Error');
+      $('loadTitle').textContent = isErr ? '⚠ Model failed to load' : s.model_status;
+      $('loadTitle').style.color = isErr ? '#f87171' : '';
+      $('loadSub').textContent = isErr ? s.model_status : 'Please wait — this only happens once per machine';
+    }
     $('btnStart').disabled = !ready;
     $('btnStart').style.opacity = ready ? '1' : '.5';
     $('btnStart').textContent = ready ? '▶ Start' : '⏳ Loading model…';

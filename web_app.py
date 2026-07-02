@@ -424,6 +424,7 @@ class Processor:
 
 app = FastAPI(title="Smart Traffic AI")
 proc = None                                  # built in the background at startup
+_model_status = "Loading YOLO model weights…"   # shown in the UI while proc is None
 CHALLAN_DIR = os.path.join(HERE, "challans")
 os.makedirs(CHALLAN_DIR, exist_ok=True)
 
@@ -431,10 +432,17 @@ os.makedirs(CHALLAN_DIR, exist_ok=True)
 @app.on_event("startup")
 def _startup():
     def _build():
-        global proc
-        p = Processor()    # load model weights + set up state
-        proc = p           # dashboard becomes ready immediately
-        p._warmup()        # compile CUDA kernels in background (won't block the UI)
+        global proc, _model_status
+        try:
+            model_path = os.path.join(HERE, "yolo11n.pt")
+            if not os.path.exists(model_path):
+                _model_status = "Downloading YOLO model weights (first run — ~6 MB)…"
+            p = Processor()
+            _model_status = "Ready"
+            proc = p           # dashboard becomes ready immediately
+            p._warmup()        # compile CUDA kernels in background (won't block the UI)
+        except Exception as e:
+            _model_status = f"Error loading model: {e}"
     threading.Thread(target=_build, daemon=True).start()
 
 
@@ -464,7 +472,8 @@ def frame():
 @app.get("/api/stats")
 def stats():
     if proc is None:
-        return {"model_ready": False, "running": False, "paused": False,
+        return {"model_ready": False, "model_status": _model_status,
+                "running": False, "paused": False,
                 "device": "loading...", "cuda": False, "cuda_available": False,
                 "device_mode": "auto", "fps": 0,
                 "kpi": {"vehicles": 0, "avg_speed": 0, "violations": 0},
