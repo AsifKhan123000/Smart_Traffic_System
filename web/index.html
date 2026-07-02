@@ -139,6 +139,40 @@
       </div>
     </div>
 
+    <!-- Speed calibration mode -->
+    <div class="glass rounded-2xl p-4 space-y-2">
+      <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold tip"
+           data-tip="Perspective (default): uses the 4-corner zone homography — more accurate for angled cameras. Pixel formula: Asif's method — enter a known distance and how many pixels it spans on screen.">Speed calibration ⓘ</div>
+      <div class="flex gap-1">
+        <button id="modePersp" class="flex-1 text-xs py-1.5 rounded-md font-medium"
+          style="background:linear-gradient(135deg,#3b82f6,#06b6d4);color:#fff"
+          onclick="setCalibMode('perspective')">Perspective</button>
+        <button id="modePixel" class="flex-1 text-xs py-1.5 rounded-md font-medium bg-white/5 text-slate-300"
+          onclick="setCalibMode('simple')">Pixel formula</button>
+      </div>
+      <div id="pixelCalibFields" class="hidden space-y-2 pt-1">
+        <div class="text-[11px] text-slate-500 leading-snug">
+          Find a known distance on screen (e.g. road markings). Count its pixel span.<br>
+          <span class="text-slate-400">m/px = Distance ÷ Pixel length</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="min-w-0">
+            <label class="text-[11px] text-slate-400">Distance (m)</label>
+            <input id="calibDist" type="number" min="0.1" step="0.1" value="5"
+              class="w-full min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-sm">
+          </div>
+          <div class="min-w-0">
+            <label class="text-[11px] text-slate-400">Pixel length</label>
+            <input id="calibPx" type="number" min="1" step="1" value="200"
+              class="w-full min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-sm">
+          </div>
+        </div>
+        <div id="mppLabel" class="mono text-[11px] text-blue-300">1 px = 0.0250 m</div>
+        <button id="applyCalib" class="btn w-full rounded-lg py-2 text-sm font-semibold text-white"
+          style="background:linear-gradient(135deg,#3b82f6,#06b6d4)">Apply Formula</button>
+      </div>
+    </div>
+
     <div class="glass rounded-2xl p-4 space-y-2">
       <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Vehicle mix</div>
       <canvas id="doughnut" height="150"></canvas>
@@ -352,6 +386,29 @@ $('stream').onclick = (e)=>{
 };
 
 function post(url,body){ return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }
+
+// ── Speed calibration (pixel formula vs perspective homography) ───────────────
+function setCalibMode(mode){
+  const isPixel = mode === 'simple';
+  $('pixelCalibFields').classList.toggle('hidden', !isPixel);
+  $('modePersp').style.background = isPixel ? 'rgba(255,255,255,.05)' : 'linear-gradient(135deg,#3b82f6,#06b6d4)';
+  $('modePersp').style.color = isPixel ? '#cbd5e1' : '#fff';
+  $('modePixel').style.background = isPixel ? 'linear-gradient(135deg,#3b82f6,#06b6d4)' : 'rgba(255,255,255,.05)';
+  $('modePixel').style.color = isPixel ? '#fff' : '#cbd5e1';
+  post('/api/calibration', {mode});
+}
+function updateMppLabel(){
+  const d = +$('calibDist').value || 5, px = +$('calibPx').value || 200;
+  $('mppLabel').textContent = '1 px = ' + (d/px).toFixed(4) + ' m';
+}
+$('calibDist').oninput = updateMppLabel;
+$('calibPx').oninput  = updateMppLabel;
+$('applyCalib').onclick = ()=>{
+  const d = +$('calibDist').value, px = +$('calibPx').value;
+  if(!(d>0)||!(px>0)){ alert('Distance and Pixel length must be positive numbers.'); return; }
+  post('/api/calibration', {mode:'simple', distance:d, pixel_length:px});
+  updateMppLabel();
+};
 
 // Poll stats
 async function poll(){

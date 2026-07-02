@@ -101,6 +101,14 @@ class Processor:
         self.set_zone(DEFAULT_ZONE["points"], DEFAULT_ZONE["width_m"],
                       DEFAULT_ZONE["length_m"])
 
+        # Speed calibration mode (live-switchable via /api/calibration)
+        #   'perspective' — uses the 4-point homography (more accurate for angled cameras)
+        #   'simple'      — Asif's formula: m/px = distance / pixel_length, no warp needed
+        self.calib_mode = "perspective"
+        self.calib_distance = 5.0       # known real distance (metres)
+        self.calib_pixel_length = 200.0 # how many pixels that distance spans
+        self.calib_mpp = self.calib_distance / self.calib_pixel_length  # m per pixel
+
         # settings (live-tunable)
         self.speed_limit = 130.0
         self.conf = 0.25          # lower -> catches more small bikes / rickshaws
@@ -296,7 +304,11 @@ class Processor:
                 speed = 0.0
                 if inz:
                     in_zone_n += 1; tcounts[vtype] += 1
-                    mx, my = self.to_m(gx, gy)
+                    if self.calib_mode == "simple":
+                        # Asif's formula: scale raw pixels to metres, reuse same speed math
+                        mx, my = gx * self.calib_mpp, gy * self.calib_mpp
+                    else:
+                        mx, my = self.to_m(gx, gy)
                     h = self.history[tid]; h.append((mx, my, vtime))
                     while len(h) > 2 and vtime - h[0][2] > SPEED_MAX_AGE:
                         h.popleft()                    # keep only recent, contiguous motion
@@ -461,7 +473,9 @@ def stats():
                 "confidence": 0.25, "detect_every": 1,
                 "zone": {"points": DEFAULT_ZONE["points"],
                          "width_m": DEFAULT_ZONE["width_m"],
-                         "length_m": DEFAULT_ZONE["length_m"]}}
+                         "length_m": DEFAULT_ZONE["length_m"]},
+                "calibration": {"mode": "perspective", "distance": 5.0,
+                                "pixel_length": 200.0, "mpp": 0.025}}
     return {
         "model_ready": True,
         "zone": {"points": proc.zone_pts.tolist(),
@@ -474,6 +488,10 @@ def stats():
         "throughput": list(proc.throughput), "progress": round(proc.progress, 3),
         "speed_limit": proc.speed_limit, "confidence": proc.conf,
         "detect_every": proc.detect_every,
+        "calibration": {"mode": proc.calib_mode,
+                        "distance": proc.calib_distance,
+                        "pixel_length": proc.calib_pixel_length,
+                        "mpp": round(proc.calib_mpp, 6)},
     }
 
 
@@ -554,6 +572,33 @@ async def set_zone(req: Request):
                        d.get("length_m", proc.zone_l_m))
     return {"ok": ok, "points": proc.zone_pts.tolist(),
             "width_m": proc.zone_w_m, "length_m": proc.zone_l_m}
+
+
+@app.post("/api/calibration")
+async def set_calibration(req: Request):
+    """Switch between speed-calibration methods.
+    mode='perspective' (default) uses the 4-point homography.
+    mode='simple' uses Asif's formula: m/px = distance / pixel_length."""
+    if proc is None:
+        return {"ok": False, "error": "model loading"}
+    d = await req.json()
+    mode = d.get("mode", proc.calib_mode)
+    if mode not in ("perspective", "simple"):
+        return {"ok": False, "error": "mode must be 'perspective' or 'simple'"}
+    proc.calib_mode = mode
+    if "distance" in d:
+        dist = float(d["distance"])
+        if dist <= 0:
+            return {"ok": False, "error": "distance must be positive"}
+        proc.calib_distance = dist
+    if "pixel_length" in d:
+        px = float(d["pixel_length"])
+        if px <= 0:
+            return {"ok": False, "error": "pixel_length must be positive"}
+        proc.calib_pixel_length = px
+    proc.calib_mpp = proc.calib_distance / proc.calib_pixel_length
+    return {"ok": True, "mode": proc.calib_mode, "distance": proc.calib_distance,
+            "pixel_length": proc.calib_pixel_length, "mpp": round(proc.calib_mpp, 6)}
 
 
 @app.post("/api/zone_reset")
