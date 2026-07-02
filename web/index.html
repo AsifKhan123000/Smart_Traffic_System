@@ -37,6 +37,14 @@
   ::-webkit-scrollbar{ width:8px } ::-webkit-scrollbar-thumb{ background:rgba(255,255,255,.12); border-radius:8px }
   .kpi-num { font-variant-numeric:tabular-nums; }
   select option { background:#0d1117; }
+  input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button{ -webkit-appearance:none; margin:0; }
+  input[type=number]{ -moz-appearance:textfield; }
+  .tip { position:relative; cursor:help; }
+  .tip:hover::after { content:attr(data-tip); position:absolute; left:0; top:135%;
+    width:210px; background:#21262d; color:#e6edf3; border:1px solid #3d444d;
+    border-radius:8px; padding:8px 10px; font-size:11px; font-weight:400; line-height:1.45;
+    z-index:60; box-shadow:0 6px 18px rgba(0,0,0,.5); white-space:normal; text-transform:none;
+    letter-spacing:normal; pointer-events:none; }
   .modal-bg { background:rgba(3,6,12,.72); backdrop-filter:blur(6px); }
 </style>
 </head>
@@ -70,7 +78,7 @@
         <select id="videoSel" class="w-full mt-1.5 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm"></select>
       </div>
       <div>
-        <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Compute device</label>
+        <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold tip" data-tip="Choose where the AI runs: GPU is fastest; CPU works on any computer (including your teammates' laptops). Auto picks the best available.">Compute device ⓘ</label>
         <select id="deviceSel" class="w-full mt-1.5 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm">
           <option value="auto">Auto (recommended)</option>
           <option value="gpu">GPU</option>
@@ -89,21 +97,41 @@
 
       <div class="space-y-3 pt-1">
         <div>
-          <div class="flex justify-between text-xs mb-1"><span class="text-slate-400">Speed limit</span>
+          <div class="flex justify-between text-xs mb-1"><span class="text-slate-400 tip" data-tip="The speed threshold in km/h. Any vehicle inside the green zone going faster than this is flagged as a violation and can be issued a challan.">Speed limit ⓘ</span>
             <span id="limitVal" class="font-semibold text-blue-300">130 km/h</span></div>
           <input type="range" id="limit" min="20" max="160" step="5" value="130" class="w-full">
         </div>
         <div>
-          <div class="flex justify-between text-xs mb-1"><span class="text-slate-400">Confidence</span>
+          <div class="flex justify-between text-xs mb-1"><span class="text-slate-400 tip" data-tip="How sure the AI must be before it counts something as a vehicle (0.1–0.8). Higher = fewer false detections but may miss some vehicles; lower = catches more but risks mistakes.">Confidence ⓘ</span>
             <span id="confVal" class="font-semibold text-blue-300">0.35</span></div>
           <input type="range" id="conf" min="0.1" max="0.8" step="0.05" value="0.35" class="w-full">
         </div>
         <div>
-          <div class="flex justify-between text-xs mb-1"><span class="text-slate-400">Performance</span>
+          <div class="flex justify-between text-xs mb-1"><span class="text-slate-400 tip" data-tip="Runs detection every 1st, 2nd, or 3rd frame. Higher = smoother, faster video (good for CPUs) with slightly less precise boxes. Speed readings stay accurate.">Performance ⓘ</span>
             <span id="skipVal" class="font-semibold text-blue-300">2× ≈ double FPS</span></div>
           <input type="range" id="skip" min="1" max="3" step="1" value="2" class="w-full">
         </div>
       </div>
+    </div>
+
+    <div class="glass rounded-2xl p-4 space-y-2">
+      <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold tip" data-tip="The green zone marks the stretch of road where speed is measured. Set its 4 corners (P1–P4) to fit your road, and enter its real Width and Length in metres so km/h readings are accurate.">Zone calibration ⓘ</div>
+      <div class="text-[11px] text-slate-500 leading-snug">Pick a corner below, then <b>click on the video</b> to place it — or type the x, y values. Set the real size for accurate km/h.</div>
+      <div class="grid grid-cols-4 gap-1" id="ptBtns">
+        <button data-pt="0" class="ptbtn text-xs py-1 rounded-md bg-white/5">P1</button>
+        <button data-pt="1" class="ptbtn text-xs py-1 rounded-md bg-white/5">P2</button>
+        <button data-pt="2" class="ptbtn text-xs py-1 rounded-md bg-white/5">P3</button>
+        <button data-pt="3" class="ptbtn text-xs py-1 rounded-md bg-white/5">P4</button>
+      </div>
+      <div class="space-y-1" id="zoneInputs"></div>
+      <div class="grid grid-cols-2 gap-2 pt-1">
+        <div class="min-w-0"><label class="text-[11px] text-slate-400">Width (m)</label>
+          <input id="zoneW" type="number" class="w-full min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-sm"></div>
+        <div class="min-w-0"><label class="text-[11px] text-slate-400">Length (m)</label>
+          <input id="zoneL" type="number" class="w-full min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-sm"></div>
+      </div>
+      <button id="applyZone" class="btn w-full rounded-lg py-2 text-sm font-semibold text-white mt-1"
+        style="background:linear-gradient(135deg,#3b82f6,#06b6d4)">Apply Zone</button>
     </div>
 
     <div class="glass rounded-2xl p-4 space-y-2">
@@ -263,7 +291,8 @@ const ToF = v => (+v).toFixed(2);
 // Controls
 $('btnStart').onclick = ()=> post('/api/start',{ video:$('videoSel').value,
   speed_limit:+$('limit').value, confidence:+$('conf').value, detect_every:+$('skip').value })
-  .then(()=>{ $('vidName').textContent=$('videoSel').value; });
+  .then(async ()=>{ $('vidName').textContent=$('videoSel').value;
+    const s=await (await fetch('/api/stats')).json(); fillZone(s.zone); });
 
 // Live video is the MJPEG stream (/video_feed) — smooth, browser-driven.
 $('btnPause').onclick = ()=> post('/api/pause',{});
@@ -284,12 +313,43 @@ $('deviceSel').onchange = async (e)=>{
   deviceBusy = false;
 };
 
+// ── Zone calibration (adjust the 4 corners of the green speed zone) ─────────
+let activePt = 0, zoneReady = false;
+$('zoneInputs').innerHTML = [0,1,2,3].map(i=>`
+  <div class="flex items-center gap-1">
+    <span class="text-[11px] text-slate-400 w-4 shrink-0">P${i+1}</span>
+    <input id="px${i}" type="number" class="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs" placeholder="x">
+    <input id="py${i}" type="number" class="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-md px-2 py-1 text-xs" placeholder="y">
+  </div>`).join('');
+function setActivePt(i){ activePt=i;
+  document.querySelectorAll('.ptbtn').forEach(b=>{ const on=+b.dataset.pt===i;
+    b.style.background = on?'linear-gradient(135deg,#3b82f6,#06b6d4)':'rgba(255,255,255,.05)';
+    b.style.color = on?'#fff':'#cbd5e1'; }); }
+document.querySelectorAll('.ptbtn').forEach(b=> b.onclick=()=> setActivePt(+b.dataset.pt));
+setActivePt(0);
+function fillZone(z){ if(!z) return; z.points.forEach((p,i)=>{ $('px'+i).value=Math.round(p[0]); $('py'+i).value=Math.round(p[1]); });
+  $('zoneW').value=z.width_m; $('zoneL').value=z.length_m; zoneReady=true; }
+async function applyZone(){
+  const pts=[0,1,2,3].map(i=>[+$('px'+i).value||0, +$('py'+i).value||0]);
+  await post('/api/zone',{points:pts, width_m:+$('zoneW').value||1, length_m:+$('zoneL').value||1});
+}
+$('applyZone').onclick = applyZone;
+// Click on the video to place the currently-selected corner
+$('stream').style.cursor='crosshair';
+$('stream').onclick = (e)=>{
+  const r=$('stream').getBoundingClientRect();
+  $('px'+activePt).value = Math.round((e.clientX-r.left)/r.width*640);
+  $('py'+activePt).value = Math.round((e.clientY-r.top)/r.height*360);
+  applyZone(); setActivePt((activePt+1)%4);      // auto-advance to next corner
+};
+
 function post(url,body){ return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }
 
 // Poll stats
 async function poll(){
   try{
     const s = await (await fetch('/api/stats')).json();
+    if(!zoneReady) fillZone(s.zone);
     const ready = s.model_ready !== false;
     $('loadOverlay').style.display = ready ? 'none' : 'flex';
     $('btnStart').disabled = !ready;

@@ -27,6 +27,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # ── Pipeline constants (match the desktop app) ───────────────────────────────
 ZONE_POLYGON = np.array([[209, 131], [383, 134], [840, 360], [-92, 360]], np.int32)
 ZONE_WIDTH_M, ZONE_LENGTH_M = 25.0, 250.0
+
+# Per-video default zones (points are in the 640x360 processing frame).
+# points = [P1 top-left, P2 top-right, P3 bottom-right, P4 bottom-left]
+ZONE_PRESETS = {
+    "traffic-demo.mp4": {"points": ZONE_POLYGON.tolist(),
+                         "width_m": 25.0, "length_m": 250.0},
+    "BRT.mp4":          {"points": [[195, 150], [290, 148], [335, 322], [85, 322]],
+                         "width_m": 5.0, "length_m": 12.0},
+}
+DEFAULT_ZONE = {"points": [[195, 150], [290, 148], [335, 322], [85, 322]],
+                "width_m": 5.0, "length_m": 12.0}
+
 WARP_SCALE, SPEED_WINDOW, VIOLATION_HITS = 12, 6, 3
 STALE_SECONDS, MAX_PLAUSIBLE_KMH = 2.0, 200.0
 PROC_W, PROC_H = 640, 360
@@ -37,6 +49,15 @@ TARGET = [2, 3, 5, 7]
 
 def point_in_zone(cx, cy, poly):
     return cv2.pointPolygonTest(poly, (float(cx), float(cy)), False) >= 0
+
+
+def _resolve_video(name):
+    """Find a video by name in the project root or the web/ folder."""
+    for base in (HERE, os.path.join(HERE, "web")):
+        p = os.path.join(base, name)
+        if os.path.exists(p):
+            return p
+    return os.path.join(HERE, name)
 
 
 def _placeholder(text):
@@ -73,12 +94,10 @@ class Processor:
         self.tracker = DeepSort(max_age=60, n_init=2, max_iou_distance=0.8,
                                 max_cosine_distance=0.4, embedder_gpu=self.cuda)
 
-        # homography
-        src = ZONE_POLYGON.astype(np.float32)
-        dst = np.float32([[0, 0], [ZONE_WIDTH_M * WARP_SCALE, 0],
-                          [ZONE_WIDTH_M * WARP_SCALE, ZONE_LENGTH_M * WARP_SCALE],
-                          [0, ZONE_LENGTH_M * WARP_SCALE]])
-        self.H = cv2.getPerspectiveTransform(src, dst)
+        # Detection zone + homography — dynamic, adjustable at runtime via /api/zone
+        self.zone_pts = None
+        self.set_zone(DEFAULT_ZONE["points"], DEFAULT_ZONE["width_m"],
+                      DEFAULT_ZONE["length_m"])
 
         # settings (live-tunable)
         self.speed_limit = 130.0
@@ -130,6 +149,24 @@ class Processor:
                                       max_cosine_distance=0.4, embedder_gpu=self.cuda)
         self._warmup()
 
+    def set_zone(self, points, width_m, length_m):
+        """Update the detection zone (4 points in 640x360 space) and the
+        real-world size, then rebuild the speed-calibration homography."""
+        try:
+            pts = np.array(points, dtype=np.int32)
+            if pts.shape != (4, 2):
+                return False
+            w = max(float(width_m), 0.1) * WARP_SCALE
+            h = max(float(length_m), 0.1) * WARP_SCALE
+            dst = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+            self.H = cv2.getPerspectiveTransform(pts.astype(np.float32), dst)
+            self.zone_pts = pts
+            self.zone_w_m = float(width_m)
+            self.zone_l_m = float(length_m)
+            return True
+        except Exception:
+            return False                       # keep the previous valid zone
+
     def _reset_state(self):
         self.history = defaultdict(lambda: deque(maxlen=SPEED_WINDOW))
         self.last_seen = {}
@@ -153,8 +190,15 @@ class Processor:
     # ── control ──────────────────────────────────────────────────────────────
     def start(self, video_path):
         self.stop()
+        prev_video = getattr(self, "current_video", None)
+        name = os.path.basename(video_path)
         if not os.path.isabs(video_path):
-            video_path = os.path.join(HERE, video_path)
+            video_path = _resolve_video(video_path)    # looks in root and web/
+        # Apply the per-video zone preset when switching to a new video
+        if video_path != prev_video:
+            preset = ZONE_PRESETS.get(name)
+            if preset:
+                self.set_zone(preset["points"], preset["width_m"], preset["length_m"])
         self.current_video = video_path            # remembered for device switch
         self.cap = cv2.VideoCapture(video_path)
         if not self.cap.isOpened():
@@ -210,10 +254,13 @@ class Processor:
             self._process(frame, vtime)
 
     def _process(self, frame, vtime):
+        zone = self.zone_pts
         overlay = frame.copy()
-        cv2.fillPoly(overlay, [ZONE_POLYGON], (40, 110, 30))
+        cv2.fillPoly(overlay, [zone], (40, 110, 30))
         cv2.addWeighted(overlay, 0.25, frame, 0.75, 0, frame)
-        cv2.polylines(frame, [ZONE_POLYGON], True, (0, 220, 90), 2)
+        cv2.polylines(frame, [zone], True, (0, 220, 90), 2)
+        for i, pt in enumerate(zone):          # corner dots for the editor
+            cv2.circle(frame, tuple(int(v) for v in pt), 5, (0, 255, 255), -1)
 
         self.frame_idx += 1
         if self.frame_idx % self.detect_every == 0:
@@ -237,7 +284,7 @@ class Processor:
                 l, t, r, b = map(int, tr.to_ltrb())
                 gx, gy = (l + r) // 2, b
                 self.last_seen[tid] = time.perf_counter()
-                inz = point_in_zone(gx, gy, ZONE_POLYGON)
+                inz = point_in_zone(gx, gy, self.zone_pts)
                 vtype = tr.get_det_class() if hasattr(tr, "get_det_class") else "vehicle"
                 vtype = vtype or "vehicle"
                 speed = 0.0
@@ -390,9 +437,14 @@ def stats():
                 "kpi": {"vehicles": 0, "avg_speed": 0, "violations": 0},
                 "type_counts": {"car": 0, "truck": 0, "bus": 0, "motorcycle": 0},
                 "throughput": [], "progress": 0, "speed_limit": 130,
-                "confidence": 0.35, "detect_every": 2}
+                "confidence": 0.35, "detect_every": 2,
+                "zone": {"points": DEFAULT_ZONE["points"],
+                         "width_m": DEFAULT_ZONE["width_m"],
+                         "length_m": DEFAULT_ZONE["length_m"]}}
     return {
         "model_ready": True,
+        "zone": {"points": proc.zone_pts.tolist(),
+                 "width_m": proc.zone_w_m, "length_m": proc.zone_l_m},
         "running": proc.running, "paused": proc.paused,
         "device": proc.gpu_name, "cuda": proc.cuda,
         "cuda_available": proc.cuda_available, "device_mode": proc.device_mode,
@@ -423,7 +475,8 @@ def violation_img(vid: int):
 
 @app.get("/api/videos")
 def videos():
-    vids = [os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.mp4"))]
+    vids = set(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "*.mp4")))
+    vids |= set(os.path.basename(p) for p in glob.glob(os.path.join(HERE, "web", "*.mp4")))
     return sorted(vids)
 
 
@@ -469,6 +522,17 @@ async def set_device(req: Request):
         proc.start(video)                         # resume on the new device
     return {"ok": True, "cuda": proc.cuda, "device": proc.gpu_name,
             "device_mode": proc.device_mode}
+
+
+@app.post("/api/zone")
+async def set_zone(req: Request):
+    if proc is None:
+        return {"ok": False, "error": "model loading"}
+    d = await req.json()
+    ok = proc.set_zone(d["points"], d.get("width_m", proc.zone_w_m),
+                       d.get("length_m", proc.zone_l_m))
+    return {"ok": ok, "points": proc.zone_pts.tolist(),
+            "width_m": proc.zone_w_m, "length_m": proc.zone_l_m}
 
 
 @app.post("/api/settings")
