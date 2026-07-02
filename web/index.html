@@ -215,7 +215,9 @@
       </div>
       <div class="relative bg-black">
         <img id="stream" src="/video_feed" class="w-full block" alt="video stream">
-        <div id="loadOverlay" class="absolute inset-0 flex flex-col items-center justify-center bg-black/70 backdrop-blur-sm">
+        <!-- Draggable zone-corner handles drawn on top of the MJPEG stream -->
+        <canvas id="zoneCanvas" class="absolute inset-0 w-full h-full" style="z-index:2;cursor:crosshair"></canvas>
+        <div id="loadOverlay" class="absolute inset-0 flex flex-col items-center justify-center bg-black/70 backdrop-blur-sm" style="z-index:3">
           <div class="w-10 h-10 border-3 border-blue-400/30 border-t-blue-400 rounded-full animate-spin mb-3"
                style="border-width:3px"></div>
           <div class="text-slate-300 text-sm font-medium">Initializing AI model…</div>
@@ -363,11 +365,12 @@ $('zoneInputs').innerHTML = [0,1,2,3].map(i=>`
 function setActivePt(i){ activePt=i;
   document.querySelectorAll('.ptbtn').forEach(b=>{ const on=+b.dataset.pt===i;
     b.style.background = on?'linear-gradient(135deg,#3b82f6,#06b6d4)':'rgba(255,255,255,.05)';
-    b.style.color = on?'#fff':'#cbd5e1'; }); }
+    b.style.color = on?'#fff':'#cbd5e1'; });
+  drawHandles(); }
 document.querySelectorAll('.ptbtn').forEach(b=> b.onclick=()=> setActivePt(+b.dataset.pt));
 setActivePt(0);
 function fillZone(z){ if(!z) return; z.points.forEach((p,i)=>{ $('px'+i).value=Math.round(p[0]); $('py'+i).value=Math.round(p[1]); });
-  $('zoneW').value=z.width_m; $('zoneL').value=z.length_m; zoneReady=true; }
+  $('zoneW').value=z.width_m; $('zoneL').value=z.length_m; zoneReady=true; drawHandles(); }
 async function applyZone(){
   const pts=[0,1,2,3].map(i=>[Math.round(+$('px'+i).value||0), Math.round(+$('py'+i).value||0)]);
   const w=+$('zoneW').value, l=+$('zoneL').value;
@@ -376,14 +379,95 @@ async function applyZone(){
 }
 $('applyZone').onclick = applyZone;
 $('resetZone').onclick = async ()=>{ const r=await (await post('/api/zone_reset',{})).json(); if(r.ok) fillZone(r); };
-// Click on the video to place the currently-selected corner
-$('stream').style.cursor='crosshair';
-$('stream').onclick = (e)=>{
-  const r=$('stream').getBoundingClientRect();
-  $('px'+activePt).value = Math.round((e.clientX-r.left)/r.width*640);
-  $('py'+activePt).value = Math.round((e.clientY-r.top)/r.height*360);
-  applyZone(); setActivePt((activePt+1)%4);      // auto-advance to next corner
-};
+// ── Draggable zone-corner handles on canvas overlay ──────────────────────────
+const zCanvas = $('zoneCanvas');
+const zCtx = zCanvas.getContext('2d');
+let dragIdx = null, dragMoved = false;
+const HIT_R = 14; // px — grab radius in display pixels
+
+function drawHandles(){
+  const W = zCanvas.clientWidth, H = zCanvas.clientHeight;
+  if(!W || !H) return;
+  zCanvas.width = W; zCanvas.height = H;
+  zCtx.clearRect(0, 0, W, H);
+  const pts = [0,1,2,3].map(i=>[+$('px'+i).value||0, +$('py'+i).value||0]);
+  // Draw polygon outline
+  zCtx.beginPath();
+  pts.forEach((p,i)=>{
+    const cx=p[0]/640*W, cy=p[1]/360*H;
+    i===0 ? zCtx.moveTo(cx,cy) : zCtx.lineTo(cx,cy);
+  });
+  zCtx.closePath();
+  zCtx.strokeStyle='rgba(0,220,90,0.55)'; zCtx.lineWidth=1.5; zCtx.stroke();
+  // Draw handles
+  pts.forEach((p,i)=>{
+    const cx=p[0]/640*W, cy=p[1]/360*H;
+    const isDrag=dragIdx===i, isActive=activePt===i;
+    // outer ring
+    zCtx.beginPath(); zCtx.arc(cx,cy,13,0,Math.PI*2);
+    zCtx.strokeStyle=isDrag?'rgba(255,220,0,.95)':isActive?'rgba(59,130,246,.95)':'rgba(0,220,90,.7)';
+    zCtx.lineWidth=2.5; zCtx.stroke();
+    // fill
+    zCtx.beginPath(); zCtx.arc(cx,cy,9,0,Math.PI*2);
+    zCtx.fillStyle=isDrag?'rgba(255,220,0,.85)':isActive?'rgba(59,130,246,.82)':'rgba(0,140,50,.65)';
+    zCtx.fill();
+    // label
+    zCtx.fillStyle='#fff'; zCtx.font='bold 9px Inter,sans-serif';
+    zCtx.textAlign='center'; zCtx.textBaseline='middle';
+    zCtx.fillText('P'+(i+1), cx, cy);
+  });
+}
+
+function nearestCorner(clientX, clientY){
+  const r=zCanvas.getBoundingClientRect();
+  const mx=clientX-r.left, my=clientY-r.top;
+  for(let i=0;i<4;i++){
+    const cx=+$('px'+i).value/640*r.width, cy=+$('py'+i).value/360*r.height;
+    if(Math.hypot(mx-cx, my-cy)<=HIT_R) return i;
+  }
+  return -1;
+}
+
+zCanvas.addEventListener('mousedown', e=>{
+  const idx=nearestCorner(e.clientX, e.clientY);
+  if(idx>=0){ dragIdx=idx; dragMoved=false; setActivePt(idx); e.preventDefault(); }
+});
+
+document.addEventListener('mousemove', e=>{
+  if(dragIdx===null){
+    if(e.target===zCanvas) zCanvas.style.cursor=nearestCorner(e.clientX,e.clientY)>=0?'grab':'crosshair';
+    return;
+  }
+  dragMoved=true; zCanvas.style.cursor='grabbing';
+  const r=zCanvas.getBoundingClientRect();
+  const mx=Math.max(0,Math.min(r.width, e.clientX-r.left));
+  const my=Math.max(0,Math.min(r.height, e.clientY-r.top));
+  $('px'+dragIdx).value=Math.round(mx/r.width*640);
+  $('py'+dragIdx).value=Math.round(my/r.height*360);
+  drawHandles();
+});
+
+document.addEventListener('mouseup', e=>{
+  if(dragIdx===null) return;
+  const wasMoved=dragMoved; dragIdx=null; dragMoved=false;
+  zCanvas.style.cursor='crosshair';
+  if(wasMoved) applyZone();
+  drawHandles();
+});
+
+// Click on empty area → place active corner (no drag happened)
+zCanvas.addEventListener('click', e=>{
+  if(dragMoved) return;
+  const idx=nearestCorner(e.clientX, e.clientY);
+  if(idx>=0){ setActivePt(idx); return; }
+  const r=zCanvas.getBoundingClientRect();
+  $('px'+activePt).value=Math.round((e.clientX-r.left)/r.width*640);
+  $('py'+activePt).value=Math.round((e.clientY-r.top)/r.height*360);
+  applyZone(); setActivePt((activePt+1)%4);
+  drawHandles();
+});
+
+window.addEventListener('resize', drawHandles);
 
 function post(url,body){ return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }
 
