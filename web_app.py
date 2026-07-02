@@ -126,7 +126,6 @@ class Processor:
         self.evidence_dir = os.path.join(HERE, "violations")
         os.makedirs(self.evidence_dir, exist_ok=True)
         self._reset_state()
-        self._warmup()
 
     def _warmup(self):
         """One predict() pass to compile CUDA kernels — much faster than track()
@@ -433,7 +432,9 @@ os.makedirs(CHALLAN_DIR, exist_ok=True)
 def _startup():
     def _build():
         global proc
-        proc = Processor()                   # loads YOLO + tracker + warm-up
+        p = Processor()    # load model weights + set up state
+        proc = p           # dashboard becomes ready immediately
+        p._warmup()        # compile CUDA kernels in background (won't block the UI)
     threading.Thread(target=_build, daemon=True).start()
 
 
