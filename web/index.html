@@ -172,7 +172,7 @@
           <span id="liveDot" class="live-dot w-2.5 h-2.5 rounded-full bg-slate-500"></span>
           <span id="vidName" class="font-medium">No video loaded</span>
         </div>
-        <div class="text-xs text-slate-500">Detection zone: 25 m × 250 m</div>
+        <div id="zoneDims" class="text-xs text-slate-500">Detection zone: – m × – m</div>
       </div>
       <div class="relative bg-black">
         <img id="stream" src="/video_feed" class="w-full block" alt="video stream">
@@ -350,6 +350,7 @@ async function poll(){
   try{
     const s = await (await fetch('/api/stats')).json();
     if(!zoneReady) fillZone(s.zone);
+    if(s.zone) $('zoneDims').textContent = `Detection zone: ${s.zone.width_m} m × ${s.zone.length_m} m`;
     const ready = s.model_ready !== false;
     $('loadOverlay').style.display = ready ? 'none' : 'flex';
     $('btnStart').disabled = !ready;

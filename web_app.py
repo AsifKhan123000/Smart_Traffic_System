@@ -47,7 +47,7 @@ OUT_W, OUT_H = 960, 540
 # only caught when the model reads them as car / motorcycle / truck.
 CLASS_NAMES = {1: "bicycle", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
 TARGET = [1, 2, 3, 5, 7]
-DET_IMGSZ = 800          # higher detection resolution -> better on small bikes
+DET_IMGSZ = 640          # detection resolution (640 = default, fast; higher is slower)
 
 
 def point_in_zone(cx, cy, poly):
@@ -258,13 +258,8 @@ class Processor:
 
     def _process(self, frame, vtime):
         zone = self.zone_pts
-        overlay = frame.copy()
-        cv2.fillPoly(overlay, [zone], (40, 110, 30))
-        cv2.addWeighted(overlay, 0.25, frame, 0.75, 0, frame)
-        cv2.polylines(frame, [zone], True, (0, 220, 90), 2)
-        for i, pt in enumerate(zone):          # corner dots for the editor
-            cv2.circle(frame, tuple(int(v) for v in pt), 5, (0, 255, 255), -1)
-
+        # Detect + track on the CLEAN frame FIRST. Drawing the green zone tint
+        # before detection would hide vehicles inside the zone from YOLO.
         self.frame_idx += 1
         if self.frame_idx % self.detect_every == 0:
             res = self.model(frame, classes=TARGET, conf=self.conf, imgsz=DET_IMGSZ,
@@ -331,6 +326,14 @@ class Processor:
                         "violations": len(self.logged)}
             self.type_counts = {c: tcounts.get(c, 0) for c in
                                 ("car", "truck", "bus", "motorcycle")}
+
+        # Now draw the green zone overlay + corner dots (display only)
+        overlay = frame.copy()
+        cv2.fillPoly(overlay, [zone], (40, 110, 30))
+        cv2.addWeighted(overlay, 0.25, frame, 0.75, 0, frame)
+        cv2.polylines(frame, [zone], True, (0, 220, 90), 2)
+        for pt in zone:
+            cv2.circle(frame, tuple(int(v) for v in pt), 5, (0, 255, 255), -1)
 
         for (l, t, r, b, color, tag) in self.draw_items:
             cv2.rectangle(frame, (l, t), (r, b), color, 2)
