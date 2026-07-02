@@ -500,13 +500,15 @@ async function poll(){
     const s = await (await fetch('/api/stats')).json();
     if(!zoneReady) fillZone(s.zone);
     if(s.zone) $('zoneDims').textContent = `Detection zone: ${s.zone.width_m} m × ${s.zone.length_m} m`;
-    const ready = s.model_ready !== false;
+    const ready = s.model_ready === true;
     $('loadOverlay').style.display = ready ? 'none' : 'flex';
     if(!ready && s.model_status){
       const isErr = s.model_status.startsWith('Error');
       $('loadTitle').textContent = isErr ? '⚠ Model failed to load' : s.model_status;
       $('loadTitle').style.color = isErr ? '#f87171' : '';
-      $('loadSub').textContent = isErr ? s.model_status : 'Please wait — this only happens once per machine';
+      $('loadSub').textContent = isErr
+        ? 'Check the server console for details'
+        : 'Please wait — this only happens once per machine';
     }
     $('btnStart').disabled = !ready;
     $('btnStart').style.opacity = ready ? '1' : '.5';

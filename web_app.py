@@ -75,7 +75,7 @@ def _placeholder(text):
 
 class Processor:
     def __init__(self):
-        from ultralytics import YOLO
+        # Detect GPU first (fast — no model loading yet)
         try:
             import torch
             self.cuda_available = torch.cuda.is_available()
@@ -83,20 +83,18 @@ class Processor:
                                   if self.cuda_available else "CPU")
         except Exception:
             self.cuda_available, self.gpu_name_full = False, "CPU"
-        # Device mode: 'auto' (GPU if present) | 'gpu' | 'cpu'
         self.device_mode = "auto"
-        self.cuda = self.cuda_available            # active state
+        self.cuda = self.cuda_available
         self.device = 0 if self.cuda else "cpu"
         self.gpu_name = self.gpu_name_full if self.cuda else "CPU"
 
-        # YOLO11n detector + Ultralytics' built-in BoT-SORT tracker (motion-based,
-        # ~6x faster than DeepSORT which ran an appearance CNN on every vehicle).
-        self.model = YOLO(os.path.join(HERE, "yolo11n.pt"))
-        if self.cuda:
-            self.model.to("cuda")
-        self._new_sequence = True          # reinitialise the tracker on next frame
+        # Model is loaded in the background via _load_model(); None until ready
+        self.model = None
+        self.model_ready = False
+        self.model_status = "Loading YOLO model weights…"
+        self._new_sequence = True
 
-        # Detection zone + homography — dynamic, adjustable at runtime via /api/zone
+        # Detection zone + homography
         self.zone_pts = None
         self.set_zone(DEFAULT_ZONE["points"], DEFAULT_ZONE["width_m"],
                       DEFAULT_ZONE["length_m"])
@@ -105,14 +103,14 @@ class Processor:
         #   'perspective' — uses the 4-point homography (more accurate for angled cameras)
         #   'simple'      — Asif's formula: m/px = distance / pixel_length, no warp needed
         self.calib_mode = "perspective"
-        self.calib_distance = 5.0       # known real distance (metres)
-        self.calib_pixel_length = 200.0 # how many pixels that distance spans
-        self.calib_mpp = self.calib_distance / self.calib_pixel_length  # m per pixel
+        self.calib_distance = 5.0
+        self.calib_pixel_length = 200.0
+        self.calib_mpp = self.calib_distance / self.calib_pixel_length
 
         # settings (live-tunable)
         self.speed_limit = 130.0
-        self.conf = 0.25          # lower -> catches more small bikes / rickshaws
-        self.detect_every = 1     # BoT-SORT needs consecutive frames for stable tracks          # smooth (~2x FPS) out of the box
+        self.conf = 0.25
+        self.detect_every = 1
 
         # runtime state
         self.cap = None
@@ -126,6 +124,26 @@ class Processor:
         self.evidence_dir = os.path.join(HERE, "violations")
         os.makedirs(self.evidence_dir, exist_ok=True)
         self._reset_state()
+
+    def _load_model(self):
+        """Load YOLO + warmup in a background thread. Sets model_ready when done."""
+        try:
+            from ultralytics import YOLO
+            model_path = os.path.join(HERE, "yolo11n.pt")
+            if not os.path.exists(model_path):
+                self.model_status = "Downloading YOLO model weights (first run — ~6 MB)…"
+            else:
+                self.model_status = "Loading YOLO model weights…"
+            self.model = YOLO(model_path)
+            self.model_status = "Moving model to GPU…" if self.cuda else "Setting up model…"
+            if self.cuda:
+                self.model.to("cuda")
+            self.model_ready = True
+            self.model_status = "Ready"
+            self._warmup()
+        except Exception as e:
+            self.model_status = f"Error: {e}"
+            self.model_ready = False
 
     def _warmup(self):
         """One predict() pass to compile CUDA kernels — much faster than track()
@@ -214,6 +232,8 @@ class Processor:
 
     # ── control ──────────────────────────────────────────────────────────────
     def start(self, video_path):
+        if not self.model_ready:
+            return False
         self.stop()
         prev_video = getattr(self, "current_video", None)
         name = os.path.basename(video_path)
@@ -423,8 +443,7 @@ class Processor:
 
 
 app = FastAPI(title="Smart Traffic AI")
-proc = None                                  # built in the background at startup
-_model_status = "Loading YOLO model weights…"   # shown in the UI while proc is None
+proc = None
 CHALLAN_DIR = os.path.join(HERE, "challans")
 os.makedirs(CHALLAN_DIR, exist_ok=True)
 
@@ -432,17 +451,10 @@ os.makedirs(CHALLAN_DIR, exist_ok=True)
 @app.on_event("startup")
 def _startup():
     def _build():
-        global proc, _model_status
-        try:
-            model_path = os.path.join(HERE, "yolo11n.pt")
-            if not os.path.exists(model_path):
-                _model_status = "Downloading YOLO model weights (first run — ~6 MB)…"
-            p = Processor()
-            _model_status = "Ready"
-            proc = p           # dashboard becomes ready immediately
-            p._warmup()        # compile CUDA kernels in background (won't block the UI)
-        except Exception as e:
-            _model_status = f"Error loading model: {e}"
+        global proc
+        p = Processor()   # instant — just state setup, no model yet
+        proc = p          # dashboard is live immediately
+        p._load_model()   # YOLO download + GPU init + warmup in background
     threading.Thread(target=_build, daemon=True).start()
 
 
@@ -472,7 +484,7 @@ def frame():
 @app.get("/api/stats")
 def stats():
     if proc is None:
-        return {"model_ready": False, "model_status": _model_status,
+        return {"model_ready": False, "model_status": "Starting server…",
                 "running": False, "paused": False,
                 "device": "loading...", "cuda": False, "cuda_available": False,
                 "device_mode": "auto", "fps": 0,
@@ -486,7 +498,8 @@ def stats():
                 "calibration": {"mode": "perspective", "distance": 5.0,
                                 "pixel_length": 200.0, "mpp": 0.025}}
     return {
-        "model_ready": True,
+        "model_ready": proc.model_ready,
+        "model_status": proc.model_status,
         "zone": {"points": proc.zone_pts.tolist(),
                  "width_m": proc.zone_w_m, "length_m": proc.zone_l_m},
         "running": proc.running, "paused": proc.paused,
@@ -530,7 +543,7 @@ def videos():
 
 @app.post("/api/start")
 async def start(req: Request):
-    if proc is None:
+    if proc is None or not proc.model_ready:
         return {"ok": False, "error": "model still loading"}
     d = await req.json()
     proc.speed_limit = float(d.get("speed_limit", proc.speed_limit))
