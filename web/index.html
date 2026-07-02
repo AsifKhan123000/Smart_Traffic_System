@@ -431,6 +431,8 @@ function nearestCorner(clientX, clientY){
   return -1;
 }
 
+$('stream').addEventListener('load', drawHandles);
+
 if(zCanvas){
   zCanvas.addEventListener('mousedown', e=>{
     const idx=nearestCorner(e.clientX, e.clientY);
@@ -505,6 +507,7 @@ async function poll(){
     const s = await (await fetch('/api/stats')).json();
     if(!zoneReady) fillZone(s.zone);
     if(s.zone) $('zoneDims').textContent = `Detection zone: ${s.zone.width_m} m × ${s.zone.length_m} m`;
+    drawHandles(); // keep corner handles visible every poll tick
     const modelReady = s.model_ready === true;
     // Hide the overlay as soon as the server responds — Start button handles model loading state
     $('loadOverlay').style.display = 'none';
